@@ -34,6 +34,13 @@
 - **更新源**：`config.ini` 的 `[update] url = ...`（或环境变量 `GUIRUN_UPDATE_URL`），支持纯 JSON，也支持 `window.__GUIRUN_UPDATE({...})` 这种 JS 包裹；格式见 `docs/update.example.json`（version / url / size / sha256 / note）。服务端接口 `GET /api/update/check`，版本号来自 `server.py` 的 `APP_VERSION`。
 - **问题 / 建议反馈**：菜单「问题 / 建议反馈」→ 写内容 →「保存并复制」会 POST `/api/feedback` 追加写入 `logs/feedback.jsonl` 并把整段（含诊断信息：版本、系统、浏览器、攻略数、当前攻略、三个开关状态）复制到剪贴板；「去 GitHub 提 issue」会按 `config.ini` 的 `[feedback] repo = https://github.com/<账号>/guiderun` 打开 `/issues/new` 并预填标题正文。诊断信息只在本机生成，不自动上传。
 
+## 下载站（GitHub Pages）
+
+- `docs/` 就是下载/更新站：`index.html`（下载页，版本/大小/sha256 从 `update.json` 动态读；下载按钮与仓库链接按 GitHub Pages 域名自动推导为本仓库）、`update.json` / `update.js`（自动更新元数据）、`screenshot.png`。
+- 发布：仓库 Settings → Pages → Source = Deploy from a branch → 分支 `main`、目录 `/docs`。站点地址 `https://<账号>.github.io/guiderun/`，自动更新源就是 `https://<账号>.github.io/guiderun/update.json`；下载按钮指向 `https://github.com/<账号>/guiderun/releases/latest`。
+- 一键同步：`powershell -ExecutionPolicy Bypass -File tools\publish-site.ps1`（从 `git origin` 取仓库、读 `server.py` 的 `APP_VERSION` 与发布 zip，重写 `docs/update.json` / `docs/update.js`，并把本机 `config.ini` 的 `[update] url`、`[feedback] repo` 指向站点与仓库；支持 `-Repo/-Site/-Version/-Zip` 手动指定）。
+- 流程：新建 GitHub 仓库 → `git remote add origin … && git push -u origin main` → 开 Pages → 跑 `publish-site.ps1` → 再 push → Releases 上传 `guiderun-pc-win64.zip`。
+
 ## Windows 快速开始
 
 先装三样：

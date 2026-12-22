@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#08101d">
+<title>跟跑助手 · GuideRun — 下载</title>
+<style>
+  :root{--bg:#070c13;--card:#0d1622;--line:#1c2b3c;--fg:#e8f2fb;--dim:#7f93a8;--cy:#00eaff;--ok:#46f3ab;--amber:#eaff00}
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{background:radial-gradient(1200px 600px at 50% -10%, rgba(0,234,255,.10), transparent 60%), var(--bg);
+       color:var(--fg);font:16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+       padding:28px 18px 44px;max-width:720px;margin:0 auto}
+  header{display:flex;align-items:center;gap:14px;margin-bottom:6px}
+  .logo{width:54px;height:54px;border-radius:16px;flex:none;display:flex;align-items:center;justify-content:center;
+        background:rgba(0,234,255,.10);border:1px solid rgba(0,234,255,.35);color:var(--cy);font-size:26px;box-shadow:0 0 24px rgba(0,234,255,.18)}
+  h1{font-size:23px;margin:0;letter-spacing:.5px}
+  .en{font-size:11px;letter-spacing:2.2px;color:var(--dim);text-transform:uppercase;margin-top:2px}
+  .tag{color:var(--dim);font-size:14px;margin:12px 0 22px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin-bottom:18px}
+  .meta{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:var(--dim);margin-bottom:14px}
+  .meta b{color:var(--fg);font-weight:600}
+  .btn{display:block;width:100%;text-align:center;text-decoration:none;background:linear-gradient(180deg,#4ff3ff,#00d3e6);
+       color:#03161b;font-weight:800;font-size:17px;padding:16px;border-radius:12px;letter-spacing:.5px;
+       box-shadow:0 10px 28px rgba(0,234,255,.22);transition:transform .08s}
+  .btn:active{transform:translateY(1px)}
+  .btn small{display:block;font-weight:500;font-size:12px;opacity:.75;margin-top:4px;letter-spacing:0}
+  .btn.ghost{background:transparent;color:var(--fg);border:1px solid var(--line);box-shadow:none;font-weight:600;font-size:14px;padding:12px;margin-top:10px}
+  .hint{color:var(--dim);font-size:13px;margin:12px 0 0}
+  pre.hash{font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#b9c9d6;background:#08101a;
+           border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:12px 0 0;white-space:pre-wrap;word-break:break-all}
+  h2{font-size:13px;letter-spacing:1.2px;color:var(--dim);text-transform:uppercase;margin:26px 0 10px;font-weight:600}
+  ul,ol{margin:0;padding-left:20px;color:#c3d3e2;font-size:14px}
+  li{margin-bottom:6px}
+  code{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;background:#0a1320;border:1px solid var(--line);border-radius:6px;padding:1px 5px;color:#9be9ff}
+  footer{margin-top:30px;padding-top:16px;border-top:1px solid var(--line);color:var(--dim);font-size:12.5px}
+  a{color:var(--cy);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .pill{display:inline-block;background:rgba(70,243,171,.12);border:1px solid rgba(70,243,171,.35);color:var(--ok);
+        border-radius:99px;padding:2px 10px;font-size:12px;margin-left:6px}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">◈</div>
+  <div>
+    <h1>跟跑助手 <span class="pill">Windows</span></h1>
+    <div class="en">GuideRun · 边玩边看 B 站攻略</div>
+  </div>
+</header>
+<p class="tag">本地运行的 B 站攻略跟跑工具：宝箱节点、跟随暂停、自动续播、自动连播、置顶小窗，外加屏幕 OCR 识别与本地记忆。不开手机 ADB，不上传数据。</p>
+
+<div class="card">
+  <div class="meta">
+    <span>版本 <b id="ver">—</b></span>
+    <span>大小 <b id="size">—</b></span>
+    <span>系统 <b>Windows 10/11 x64</b></span>
+  </div>
+  <a id="dlBtn" class="btn" href="#" target="_blank" rel="noopener">下载 Windows 版<small>跳转到 GitHub Releases</small></a>
+  <a id="repoBtn" class="btn ghost" href="#" target="_blank" rel="noopener">GitHub 仓库（源码 / 问题反馈）</a>
+  <p class="hint" id="note"></p>
+  <pre class="hash" id="sha">sha256 —</pre>
+  <p class="hint">解压后双击 <code>跟跑助手.exe</code>：自带便携 Python、Tesseract OCR 和中文模型，免安装。首次启动会打开一个原生窗口（内嵌 WebView2），关窗口收进托盘。</p>
+</div>
+
+<h2>快速开始</h2>
+<ol>
+  <li>下载 <code>guiderun-pc-win64.zip</code> 并解压到一个简单路径（比如 <code>C:\guiderun-pc</code>）。</li>
+  <li>双击 <code>跟跑助手.exe</code>。首次启动会在本机起服务（<code>127.0.0.1:8765</code>），窗口打开后即用。</li>
+  <li>在「B 站发现」里找 UP 主/搜视频，或直接建攻略贴 BV 链接，点「自动节点」。</li>
+  <li>要自动续播：勾上视频条的「自动续播」，或点小窗里的橙色「智能跟播」；游戏设成窗口化/无边框。</li>
+  <li>字幕后模式（最准的节点来源）需在 <code>config.ini</code> 的 <code>[bili]</code> 填自己的 SESSDATA；不填也能用弹幕/简介/章节。</li>
+</ol>
+
+<h2>功能</h2>
+<ul>
+  <li>B 站发现：搜 UP 主、投稿、合集/列表、分P</li>
+  <li>自动宝箱节点：章节 &gt; 简介时间轴 &gt; 评论 &gt; 字幕 &gt; 高置信弹幕，自带置信度</li>
+  <li>跟随暂停 / 自动续播（本地 OCR 识屏）/ 自动连播（下一分P或下一集）</li>
+  <li>置顶小窗（Document PiP，压在游戏上）</li>
+  <li>最近搜索 / 关注 UP / 最近观看，本地保存</li>
+  <li>自动更新检查 + 问题建议反馈</li>
+</ul>
+
+<h2>自动更新</h2>
+<p style="color:#c3d3e2;font-size:14px">应用启动约 2.5 秒后会自动检查本页的 <a href="update.json"><code>update.json</code></a>（也可以手动在菜单里「检查更新」）。发现新版会在页面顶部显示横幅和「去更新」按钮；更新包和源码都放在 GitHub Releases / 仓库里。</p>
+
+<footer>
+  开源协议 MIT · <a id="repoFoot" href="#" target="_blank" rel="noopener">GitHub</a> ·
+  <a href="https://github.com/" target="_blank" rel="noopener">Releases</a><br>
+  这是一款本地工具：所有抓取/OCR 都在你的电脑上完成；截图只在本机内存中处理。
+</footer>
+
+<script>
+(function () {
+  'use strict';
+  // GitHub Pages 上自动推导仓库地址：https://<owner>.github.io/<repo>/
+  var host = location.hostname || '';
+  var seg = (location.pathname || '/').split('/').filter(Boolean)[0] || '';
+  var repo = 'https://github.com/OWNER/guiderun';
+  if (/\.github\.io$/i.test(host) && seg) {
+    repo = 'https://github.com/' + host.split('.')[0] + '/' + seg;
+  }
+  var repoBtn = document.getElementById('repoBtn'), repoFoot = document.getElementById('repoFoot');
+  repoBtn.href = repo; repoFoot.href = repo;
+  var dlBtn = document.getElementById('dlBtn');
+  dlBtn.href = repo + '/releases/latest';
+
+  function fmtSize(n) {
+    n = Number(n) || 0;
+    if (!n) return '—';
+    return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB';
+  }
+  function load() {
+    fetch('update.json?_=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d.version) document.getElementById('ver').textContent = 'v' + d.version;
+        if (d.size) document.getElementById('size').textContent = fmtSize(d.size);
+        if (d.note) document.getElementById('note').textContent = '更新说明：' + d.note;
+        if (d.sha256) document.getElementById('sha').textContent = 'SHA256  ' + d.sha256;
+        if (d.url && d.url.indexOf('OWNER') < 0) dlBtn.href = d.url;
+      })
+      .catch(function () {
+        document.getElementById('note').textContent = '未能读取 update.json，请直接去 GitHub Releases 下载。';
+      });
+  }
+  load();
+})();
+</script>
+</body>
+</html>
