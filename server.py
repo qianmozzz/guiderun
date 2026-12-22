@@ -813,7 +813,100 @@ def map_video_detail(data):
 
 # ---------------------------------------------------------------- Bilibili calls
 
-def api_search(kind, query, page):
+GUIDE_TITLE_RE = re.compile(r'攻略|宝箱|神瞳|全收集|一条龙|收集|探索|任务|解谜|地图|路线|教学|速刷|教程|跑图|瞳|进度|成就')
+
+
+def _is_guide_title(text):
+    return bool(GUIDE_TITLE_RE.search(str(text or '')))
+
+
+def _filter_up_by_guide_count(items):
+    """只保留「攻略类视频 ≥ 5 条」的 UP：先按投稿总数 ≥5 粗筛，再拉其投稿（第 1 页，30 条）数攻略标题。"""
+    if not items:
+        return items
+    out = []
+    for u in items:
+        u['platform'] = 'bilibili'
+        try:
+            total = int(u.get('videos') or 0)
+        except (TypeError, ValueError):
+            total = 0
+        if total < 5:
+            u['guideCount'] = 0
+            continue
+        n = 0
+        try:
+            r = api_up(u.get('mid'), 1, 'pubdate', u.get('name') or '')
+            for it in (r.get('items') or []):
+                if _is_guide_title(it.get('title')):
+                    n += 1
+        except Exception:
+            n = 0
+        u['guideCount'] = n
+        if n >= 5:
+            out.append(u)
+    return out
+
+
+def api_douyin_search_user(q, page=1):
+    q = str(q or '').strip()
+    if not q:
+        raise BiliError('bad_request', '缺少搜索词')
+    s = _dy_pc_session()
+    p = dict(DY_BASE_PARAMS)
+    p.update({'search_channel': 'aweme_user_web', 'keyword': q, 'search_source': 'normal_search',
+              'query_correct_type': '1', 'is_filter_search': '0', 'from_group_id': '',
+              'offset': str((max(1, int(page or 1)) - 1) * 10), 'count': '10'})
+    p = _dy_sign(p)
+    try:
+        r = s.get('https://www.douyin.com/aweme/v1/web/general/search/single/', params=p, timeout=20)
+    except requests.RequestException:
+        raise BiliError('network', '连接抖音失败')
+    if r.status_code != 200:
+        raise BiliError('dy_http', '抖音返回 HTTP %d（请先在菜单登录抖音）' % r.status_code)
+    try:
+        j = r.json()
+    except Exception:
+        raise BiliError('json', '抖音返回了非 JSON 数据')
+    sc = j.get('status_code') or 0
+    if sc != 0:
+        raise BiliError('dy_%s' % sc, (j.get('status_msg') or ('抖音搜索失败(%s)' % sc)) + '；请在菜单里点抖音登录')
+    items = []
+    for d in (j.get('data') or []):
+        ui = d.get('user_list') if isinstance(d, dict) else None
+        if isinstance(ui, list):
+            ui = ui[0] if ui else None
+        if not isinstance(ui, dict):
+            ui = d.get('user_info') if isinstance(d, dict) else None
+        if not isinstance(ui, dict):
+            ui = d if isinstance(d, dict) and d.get('sec_uid') else None
+        if not isinstance(ui, dict):
+            continue
+        u = ui.get('user_info') if isinstance(ui.get('user_info'), dict) else ui
+        sec = u.get('sec_uid') or ''
+        if not sec:
+            continue
+        face = ''
+        av = u.get('avatar_thumb') or u.get('avatar_medium') or {}
+        if isinstance(av, dict):
+            ul = av.get('url_list') or []
+            if ul:
+                face = str(ul[0])
+        items.append({'mid': sec, 'name': str(u.get('nickname') or ''), 'face': face,
+                      'fans': u.get('follower_count') or 0, 'videos': u.get('aweme_count') or 0,
+                      'sign': str(u.get('signature') or ''), 'platform': 'douyin'})
+    return {'type': 'user', 'items': items, 'page': max(1, int(page or 1)),
+            'total': len(items), 'totalPages': 1}
+
+
+def api_search(kind, query, page, platform='bilibili'):
+    platform = (platform or 'bilibili').lower()
+    if platform == 'douyin':
+        if kind == 'user':
+            return api_douyin_search_user(query, page)
+        d = api_douyin_search(query, (max(1, int(page or 1)) - 1) * 10)
+        return {'type': 'video', 'items': d.get('items') or [], 'page': max(1, int(page or 1)),
+                'total': len(d.get('items') or []), 'totalPages': 1}
     kind = 'bili_user' if kind == 'user' else 'video'
     query = (query or '').strip()
     if not query:
@@ -835,8 +928,13 @@ def api_search(kind, query, page):
         raw = raw.get('result') or []
     if kind == 'bili_user':
         items = [map_search_user(u) for u in raw if isinstance(u, dict)]
+        for it in items:
+            it['platform'] = 'bilibili'
+        items = _filter_up_by_guide_count(items)
     else:
         items = [map_video_item(v) for v in raw if isinstance(v, dict) and v.get('bvid')]
+        for it in items:
+            it['platform'] = 'bilibili'
     out = {
         'type': 'user' if kind == 'bili_user' else 'video',
         'items': items,
@@ -2313,7 +2411,8 @@ class Handler(BaseHTTPRequestHandler):
             kind = (qs.get('type') or ['user'])[0]
             query = (qs.get('q') or [''])[0]
             page = int((qs.get('page') or ['1'])[0] or 1)
-            return api_search(kind, query, page)
+            platform = (qs.get('platform') or ['bilibili'])[0]
+            return api_search(kind, query, page, platform)
         if path == '/api/up':
             mid = (qs.get('mid') or [''])[0]
             page = int((qs.get('page') or ['1'])[0] or 1)

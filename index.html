@@ -573,6 +573,11 @@ dialog.sheet.wide{width:min(780px, calc(100vw - 16px))}
         <button type="button" data-tab="video">搜攻略视频</button>
       </div>
       <div class="hub-searchrow">
+        <select id="hubPlatform" aria-label="平台筛选" style="flex:none;min-height:44px;width:96px;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:0 8px">
+          <option value="all">全部平台</option>
+          <option value="bilibili">B站</option>
+          <option value="douyin">抖音</option>
+        </select>
         <input id="hubQuery" maxlength="60" placeholder="输入 UP 主名字，比如：python懒人智能">
         <button id="hubSearch" class="btn primary">搜索</button>
       </div>
@@ -806,6 +811,7 @@ let watchGuideId = '';
 const hub = {
   view: 'search',
   tab: 'user',
+  platform: 'all',
   query: '',
   search: { loading: false, items: [], page: 0, totalPages: 0, total: 0, error: '' },
   user: null,
@@ -2628,17 +2634,26 @@ function makeUserCard(u) {
   card.type = 'button';
   const img = mkImg(u.face, 'hub-avatar', '');
   const main = mkEl('div', 'hub-user-main');
-  main.appendChild(mkEl('div', 'hub-user-name', u.name || ''));
-  main.appendChild(mkEl('div', 'hub-user-meta', fmtCount(u.fans) + ' 粉丝 · ' + fmtCount(u.videos) + ' 视频'));
+  const upPlat = u.platform === 'douyin' ? '【抖音】' : '【B站】';
+  main.appendChild(mkEl('div', 'hub-user-name', upPlat + (u.name || '')));
+  main.appendChild(mkEl('div', 'hub-user-meta', fmtCount(u.fans) + ' 粉丝 · ' + fmtCount(u.videos) + ' 视频' + (u.guideCount ? ' · 攻略 ' + u.guideCount + ' 条' : '')));
   if (u.sign) main.appendChild(mkEl('div', 'hub-user-sign', u.sign));
   card.appendChild(img);
   card.appendChild(main);
-  const fol = mkEl('span', 'hub-follow' + (isFollowedUp(u.mid) ? ' on' : ''), isFollowedUp(u.mid) ? '已关注' : '＋关注');
-  fol.title = '关注/取消关注（本地保存，无需登录 B 站）';
-  fol.addEventListener('click', (e) => { e.stopPropagation(); toggleFollowUp(u); });
-  card.appendChild(fol);
+  if (u.platform !== 'douyin') {
+    const fol = mkEl('span', 'hub-follow' + (isFollowedUp(u.mid) ? ' on' : ''), isFollowedUp(u.mid) ? '已关注' : '＋关注');
+    fol.title = '关注/取消关注（本地保存，无需登录 B 站）';
+    fol.addEventListener('click', (e) => { e.stopPropagation(); toggleFollowUp(u); });
+    card.appendChild(fol);
+  }
   card.appendChild(mkEl('span', 'hub-go', '查看'));
-  card.addEventListener('click', () => openUp(u));
+  card.addEventListener('click', () => {
+    if (u.platform === 'douyin') {
+      window.open('https://www.douyin.com/user/' + encodeURIComponent(u.mid || ''), '_blank', 'noopener');
+    } else {
+      openUp(u);
+    }
+  });
   return card;
 }
 
@@ -2647,7 +2662,7 @@ function makeVideoCard(v) {
   card.type = 'button';
   const img = mkImg(v.cover, 'hub-cover', '');
   const main = mkEl('div', 'hub-video-main');
-  main.appendChild(mkEl('div', 'hub-video-title', v.title || '(无标题)'));
+  main.appendChild(mkEl('div', 'hub-video-title', (v.platform === 'douyin' ? '【抖音】' : '【B站】') + (v.title || '(无标题)')));
   const meta = [];
   if (v.duration) meta.push(fmtTime(v.duration));
   if (v.play) meta.push(fmtCount(v.play) + ' 播放');
@@ -2665,7 +2680,7 @@ function makeDouyinCard(v) {
   card.type = 'button';
   const img = mkImg(v.cover, 'hub-cover', '');
   const main = mkEl('div', 'hub-video-main');
-  main.appendChild(mkEl('div', 'hub-video-title', v.title || '抖音视频'));
+  main.appendChild(mkEl('div', 'hub-video-title', '【抖音】' + (v.title || '抖音视频')));
   const meta = [];
   if (v.duration) meta.push(fmtTime(v.duration));
   if (meta.length) main.appendChild(mkEl('div', 'hub-video-meta', meta.join(' · ')));
@@ -2735,21 +2750,20 @@ function renderHubResults() {
   if (hub.view === 'search') {
     const st = hub.search;
     if (!st.loading && !st.items.length && !st.error) {
-      const emptyMsg = hub.tab === 'douyin'
-        ? '粘贴抖音分享链接（如 https://v.douyin.com/xxxx/ 或 https://www.douyin.com/video/…），点「解析」把它加入成一条攻略'
-        : (st.page ? '没有找到结果' : (hub.query ? '没有找到结果' : '输入关键词后搜索'));
-      box.appendChild(mkEl('div', 'hub-empty', emptyMsg));
+      box.appendChild(mkEl('div', 'hub-empty', st.page ? '没有找到结果' : (hub.query ? '没有找到结果' : '输入关键词后搜索')));
     }
-    if (hub.tab !== 'douyin') {
-      for (const item of st.items) {
-        box.appendChild(hub.tab === 'user' ? makeUserCard(item) : makeVideoCard(item));
-      }
-      if (hub.tab === 'video' && Array.isArray(st.douyin) && st.douyin.length) {
-        box.appendChild(mkEl('div', 'hub-subhead', '抖音（' + st.douyin.length + '）'));
-        st.douyin.forEach((x) => box.appendChild(makeDouyinCard(x)));
-      }
-    } else {
-      for (const item of st.items) box.appendChild(makeDouyinCard(item));
+    for (const item of st.items) {
+      if (hub.tab === 'user') box.appendChild(makeUserCard(item));
+      else if (item && item.source === 'douyin') box.appendChild(makeDouyinCard(item));
+      else box.appendChild(makeVideoCard(item));
+    }
+    if (hub.tab === 'user' && Array.isArray(st.douyinUsers) && st.douyinUsers.length) {
+      box.appendChild(mkEl('div', 'hub-subhead', '抖音 UP（' + st.douyinUsers.length + '）'));
+      st.douyinUsers.forEach((x) => box.appendChild(makeUserCard(x)));
+    }
+    if (hub.tab === 'video' && Array.isArray(st.douyin) && st.douyin.length) {
+      box.appendChild(mkEl('div', 'hub-subhead', '抖音（' + st.douyin.length + '）'));
+      st.douyin.forEach((x) => box.appendChild(makeDouyinCard(x)));
     }
     more = !st.loading && !st.error && st.page > 0 && st.page < st.totalPages;
   } else if (hub.view === 'up') {
@@ -2853,34 +2867,49 @@ function renderHub() {
 async function doHubSearch(page) {
   const st = hub.search;
   const q = (hub.query || '').trim();
+  const plat = hub.platform || 'all';
   if (!q) { st.error = '先输入搜索词'; renderHub(); return; }
   if (st.loading) return;
   st.loading = true;
   st.error = '';
   if (page === 1) {
     st.items = [];
+    st.douyin = [];
+    st.douyinUsers = [];
+    st.douyinError = '';
     st.page = 0;
     st.totalPages = 0;
     st.total = 0;
   }
   renderHub();
   try {
-    const data = await apiJson('/api/search?type=' + encodeURIComponent(hub.tab) +
-      '&q=' + encodeURIComponent(q) + '&page=' + page);
-    if (page === 1) saveSearchHistory(q, hub.tab);
-    if (page === 1) st.items = data.items || [];
-    else st.items = st.items.concat(data.items || []);
-    st.page = data.page || page;
-    st.totalPages = data.totalPages || 0;
-    st.total = data.total || 0;
-    if (page === 1 && hub.tab === 'video') {
-      st.douyin = [];
-      st.douyinError = '';
-      try {
-        const dd = await apiJson('/api/douyin/search?q=' + encodeURIComponent(q));
-        st.douyin = dd.items || [];
-      } catch (e2) {
-        st.douyinError = e2.message || '抖音搜索不可用';
+    if (plat === 'douyin') {
+      const data = await apiJson('/api/search?type=' + encodeURIComponent(hub.tab) +
+        '&q=' + encodeURIComponent(q) + '&page=' + page + '&platform=douyin');
+      if (page === 1) saveSearchHistory(q, hub.tab);
+      if (page === 1) st.items = data.items || [];
+      else st.items = st.items.concat(data.items || []);
+      st.page = data.page || page;
+      st.totalPages = data.totalPages || 0;
+      st.total = data.total || 0;
+    } else {
+      const data = await apiJson('/api/search?type=' + encodeURIComponent(hub.tab) +
+        '&q=' + encodeURIComponent(q) + '&page=' + page + '&platform=bilibili');
+      if (page === 1) saveSearchHistory(q, hub.tab);
+      if (page === 1) st.items = data.items || [];
+      else st.items = st.items.concat(data.items || []);
+      st.page = data.page || page;
+      st.totalPages = data.totalPages || 0;
+      st.total = data.total || 0;
+      if (plat === 'all' && page === 1) {
+        try {
+          const dd = await apiJson('/api/search?type=' + encodeURIComponent(hub.tab) +
+            '&q=' + encodeURIComponent(q) + '&page=1&platform=douyin');
+          if (hub.tab === 'user') st.douyinUsers = dd.items || [];
+          else st.douyin = dd.items || [];
+        } catch (e2) {
+          st.douyinError = e2.message || '抖音搜索不可用';
+        }
       }
     }
   } catch (e) {
@@ -3507,6 +3536,13 @@ function bind() {
     }
     hub.search = { loading: false, items: [], page: 0, totalPages: 0, total: 0, error: '' };
     doHubSearch(1);
+  });
+  $('#hubPlatform').addEventListener('change', (e) => {
+    hub.platform = e.target.value || 'all';
+    if (hub.query && hub.tab !== 'douyin') {
+      hub.search = { loading: false, items: [], page: 0, totalPages: 0, total: 0, error: '' };
+      doHubSearch(1);
+    }
   });
   $('#hubQuery').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
