@@ -113,6 +113,13 @@
   - 实测 `BV1KX4y197gU` P1（标题 1-25 个宝箱）：登录后从 AI 字幕得到 23 个节点（未登录 0 个）。
 - 视频画面抽帧识别（OCR）实测不可靠：某 12 分钟 25 宝箱的攻略，1fps 抽 515 帧只认出 8 次“获得”提示，场景切分也只切出 15 段，所以没有作为自动来源。
 
+## 抖音（第二攻略来源）
+
+- 「B 站发现」弹窗里新增「抖音」页：粘贴抖音分享链接（`v.douyin.com` 短链、`www.douyin.com/video/<id>`，或整段分享文案带链接），点「解析」就建成一条攻略。
+- 服务端用 `iesdouyin.com` 分享页里的 `window._ROUTER_DATA` 解析（免登录）：标题 / 作者 / 封面 / 时长 / 播放地址（`playwm` 换成 `play` 去水印）；视频经本地 `/api/dyplay` 代理播放，支持 Range 拖动。
+- 抖音没有弹幕和字幕：节点只从简介里的时间轴行来（有就自动生成，没有就手动「＋ 步骤」）；跟随暂停 / 自动续播 / 自动连播 / 小窗对抖音攻略同样可用。
+- 接口：`GET /api/douyin?url=<链接>` 返回 JSON；`GET /api/dyplay?id=<aweme_id>` 返回视频流。实测：`https://www.douyin.com/video/6963263655114722595` → 15 秒、1 条播放流、`dyplay` HEAD 200 `video/mp4` + `Accept-Ranges: bytes`。
+
 ## macOS / Linux
 
 先装：

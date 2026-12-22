@@ -43,7 +43,7 @@ except Exception:  # watch features report unavailable, the rest still works
 ROOT = os.path.dirname(os.path.abspath(__file__))
 HOST = os.environ.get('HOST', '127.0.0.1')
 PORT = int(os.environ.get('PORT', '8765'))
-APP_VERSION = '1.1.1'
+APP_VERSION = '1.2.0'
 
 UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
@@ -1237,6 +1237,215 @@ def api_nodes(bvid, cid=None, page=1):
     return out
 
 
+# ---------------------------------------------------------------- douyin source
+
+DY_UA = ('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 '
+         '(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1')
+DY_HOST_RE = re.compile(r'(^|\.)(douyin\.com|iesdouyin\.com|snssdk\.com|douyinvod\.com|bytecdn\.cn|zjcdn\.com|ixigua\.com)$')
+DY_ID_RE = re.compile(r'/(?:video|shipin|note)/(\d{10,})')
+DY_SHARE_URL = 'https://www.iesdouyin.com/share/video/%s/'
+
+
+def _dy_extract_input(text):
+    text = str(text or '').strip()
+    m = re.search(r'https?://[^\s\'"<>]+', text)
+    if m:
+        return m.group(0).rstrip('，。,.!！?？)）]】')
+    m = re.search(r'\b(\d{15,25})\b', text)
+    if m:
+        return 'https://www.douyin.com/video/' + m.group(1)
+    return ''
+
+
+def _dy_video_id(url):
+    m = DY_ID_RE.search(url or '')
+    if m:
+        return m.group(1)
+    m = re.search(r'[?&](?:modal_id|vid|aweme_id|item_id)=(\d{10,})', url or '')
+    if m:
+        return m.group(1)
+    return ''
+
+
+def _dy_parse_router(html_text):
+    """从分享页 HTML 里取 window._ROUTER_DATA 的 JSON，再挑出 videoInfoRes.item_list[0]。"""
+    i = html_text.find('window._ROUTER_DATA')
+    if i < 0:
+        return None
+    j = html_text.find('{', i)
+    if j < 0:
+        return None
+    depth = 0
+    end = None
+    in_str = False
+    esc = False
+    for k in range(j, len(html_text)):
+        ch = html_text[k]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == '\\':
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == '{':
+            depth += 1
+        elif ch == '}':
+            depth -= 1
+            if depth == 0:
+                end = k + 1
+                break
+    if not end:
+        return None
+    try:
+        data = json.loads(html_text[j:end])
+    except Exception:
+        return None
+    ld = data.get('loaderData') or {}
+    for v in ld.values():
+        if not isinstance(v, dict):
+            continue
+        ir = v.get('videoInfoRes')
+        if isinstance(ir, dict):
+            items = ir.get('item_list') or []
+            if items:
+                return items[0]
+    return None
+
+
+def _dy_play_urls(item):
+    video = item.get('video') or {}
+    urls = []
+    for key in ('play_addr', 'play_addr_h264'):
+        pa = video.get(key) or {}
+        for u in (pa.get('url_list') or []):
+            if isinstance(u, str) and u:
+                # 分享页给的是带水印的 playwm，换成 play 拿无水印流
+                urls.append(u.replace('/playwm/', '/play/'))
+    dedup = []
+    for u in urls:
+        if u not in dedup:
+            dedup.append(u)
+    return dedup
+
+
+def gen_douyin_info(vid):
+    """按视频 id 拉分享页 → 解析 _ROUTER_DATA → 归一化。"""
+    key = ('dy', vid)
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
+    s = requests.Session()
+    s.headers.update({'User-Agent': DY_UA, 'Accept-Language': 'zh-CN,zh;q=0.9',
+                      'Referer': 'https://www.douyin.com/'})
+    try:
+        r = s.get(DY_SHARE_URL % vid, timeout=20)
+    except requests.RequestException:
+        raise BiliError('network', '连接抖音失败')
+    item = _dy_parse_router(r.content.decode('utf-8', 'ignore'))
+    if not item:
+        raise BiliError('notfound', '没有解析到抖音视频（可能已删除、私密或需要验证）')
+    desc = str(item.get('desc') or '').strip()
+    video = item.get('video') or {}
+    cover = ''
+    cl = ((video.get('cover') or {}).get('url_list') or [])
+    if cl:
+        cover = str(cl[0])
+    author = ((item.get('author') or {}).get('nickname') or '')
+    try:
+        duration = int(video.get('duration') or 0) // 1000
+    except (TypeError, ValueError):
+        duration = 0
+    nodes = []
+    for x in parse_timeline_lines(desc):
+        nodes.append({'t': x['t'], 'title': (x['title'] or '步骤')[:90],
+                      'note': '来源：抖音简介', 'source': '简介'})
+    urls = _dy_play_urls(item)
+    out = {'source': 'douyin', 'aweme_id': str(item.get('aweme_id') or vid),
+           'title': ((desc.split('\n')[0] if desc else '抖音视频')[:80]),
+           'desc': desc[:2000], 'author': author, 'cover': cover,
+           'duration': duration, 'urls': urls[:4], 'url': (urls[0] if urls else ''),
+           'nodes': nodes}
+    cache_set(key, out, 1800)
+    return out
+
+
+def api_douyin_parse(text):
+    raw = str(text or '').strip()
+    url = _dy_extract_input(raw)
+    if not url:
+        raise BiliError('bad_request', '没有找到抖音链接')
+    vid = _dy_video_id(url)
+    if not vid:
+        try:
+            r = requests.get(url, headers={'User-Agent': DY_UA}, timeout=15, allow_redirects=True)
+        except requests.RequestException:
+            raise BiliError('network', '连接抖音失败')
+        vid = _dy_video_id(r.url or url)
+    if not vid:
+        raise BiliError('bad_request', '无法从链接里取出视频 id')
+    return gen_douyin_info(vid)
+
+
+def serve_dy_proxy(handler, qs):
+    vid = (qs.get('id') or [''])[0].strip()
+    urls = []
+    if vid:
+        info = gen_douyin_info(vid)
+        urls = list(info.get('urls') or [])
+        if info.get('url') and info['url'] not in urls:
+            urls.append(info['url'])
+    else:
+        u = (qs.get('url') or [''])[0].strip()
+        if u:
+            urls = [u]
+    if not urls:
+        handler.send_error(404, 'no douyin stream')
+        return
+    headers = dict(VIDEO_HEADERS)
+    headers['User-Agent'] = DY_UA
+    headers['Referer'] = 'https://www.douyin.com/'
+    rng = handler.headers.get('Range')
+    if rng:
+        headers['Range'] = rng
+    resp = None
+    for u in urls:
+        host = urllib.parse.urlparse(u).hostname or ''
+        if not DY_HOST_RE.search(host):
+            continue
+        try:
+            r = requests.get(u, headers=headers, stream=True, timeout=(10, 60), allow_redirects=True)
+        except requests.RequestException:
+            continue
+        if r.status_code in (200, 206):
+            resp = r
+            break
+        r.close()
+    if resp is None:
+        handler.send_error(502, 'douyin stream unavailable')
+        return
+    try:
+        handler.send_response(resp.status_code)
+        copy_range_headers(resp, handler)
+        handler.send_header('Connection', 'close')
+        handler.send_header('Cache-Control', 'private, max-age=300')
+        handler.end_headers()
+        handler.close_connection = True
+        if handler.command == 'HEAD':
+            return
+        try:
+            for chunk in resp.iter_content(chunk_size=64 * 1024):
+                if chunk:
+                    handler.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+    finally:
+        resp.close()
+
+
 # ---------------------------------------------------------------- proxy
 
 def copy_range_headers(upstream, handler):
@@ -1589,6 +1798,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/play':
                 serve_proxy(self, qs)
                 return
+            if path == '/api/dyplay':
+                serve_dy_proxy(self, qs)
+                return
             if path.startswith('/api/'):
                 data = self.route_api(path, qs)
                 self.send_json({'ok': True, **data})
@@ -1691,6 +1903,8 @@ class Handler(BaseHTTPRequestHandler):
                     'update_configured': bool(os.environ.get('GUIRUN_UPDATE_URL') or _cfg_value('update', 'url'))}
         if path == '/api/update/check':
             return api_update_check()
+        if path == '/api/douyin':
+            return api_douyin_parse((qs.get('url') or [''])[0])
         if path == '/api/search':
             kind = (qs.get('type') or ['user'])[0]
             query = (qs.get('q') or [''])[0]

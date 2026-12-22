@@ -568,6 +568,7 @@ dialog.sheet.wide{width:min(780px, calc(100vw - 16px))}
       <div class="hub-tabs" id="hubTabs">
         <button type="button" data-tab="user" class="on">找 UP 主</button>
         <button type="button" data-tab="video">搜攻略视频</button>
+        <button type="button" data-tab="douyin">抖音</button>
       </div>
       <div class="hub-searchrow">
         <input id="hubQuery" maxlength="60" placeholder="输入 UP 主名字，比如：python懒人智能">
@@ -924,6 +925,8 @@ function normalizeState(x) {
       owner: String(g.owner || '').slice(0, 80),
       cover: String(g.cover || ''),
       playTime: Number.isFinite(g.playTime) ? Math.max(0, g.playTime) : 0,
+      source: g.source === 'douyin' ? 'douyin' : '',
+      dyId: /^\d{5,}$/.test(String(g.dyId || '')) ? String(g.dyId) : '',
       steps,
       current,
       createdAt: Number(g.createdAt) || Date.now(),
@@ -972,12 +975,14 @@ function activeGuide() {
 function mediaMode(g) {
   if (!g) return 'none';
   if (localVideos.has(g.id)) return 'local';
+  if (g.source === 'douyin' && g.dyId) return 'stream';
   if (g.stream && g.cid && !streamFailed.has(g.id) && (g.bvid || g.aid)) return 'stream';
   if (g.bvid || g.aid) return 'bili';
   return 'none';
 }
 function isNativeMode(mode) { return mode === 'local' || mode === 'stream'; }
 function streamSrc(g) {
+  if (g.source === 'douyin') return '/api/dyplay?id=' + encodeURIComponent(g.dyId || '');
   return '/api/play?bvid=' + encodeURIComponent(g.bvid || '') + '&cid=' + encodeURIComponent(g.cid || '');
 }
 
@@ -1267,8 +1272,16 @@ function applyStage() {
       src = lv.url;
     } else {
       src = streamSrc(g);
-      $('#biliAppLink').href = biliApp(g);
-      $('#biliWebLink').href = biliWeb(g);
+      if (g.source === 'douyin') {
+        $('#biliAppLink').hidden = true;
+        $('#biliWebLink').textContent = '抖音网页';
+        $('#biliWebLink').href = 'https://www.douyin.com/video/' + encodeURIComponent(g.dyId || '');
+      } else {
+        $('#biliAppLink').hidden = false;
+        $('#biliAppLink').href = biliApp(g);
+        $('#biliWebLink').textContent = '网页';
+        $('#biliWebLink').href = biliWeb(g);
+      }
     }
     if (currentVideoSrc !== src) {
       stopWatch();
@@ -1294,7 +1307,9 @@ function applyStage() {
     if (!v.paused) v.pause();
     const src = biliEmbed(g);
     if (curFrame !== src) fr.src = src;
+    $('#biliAppLink').hidden = false;
     $('#biliAppLink').href = biliApp(g);
+    $('#biliWebLink').textContent = '网页';
     $('#biliWebLink').href = biliWeb(g);
   } else {
     setStageLoading(false);
@@ -2386,6 +2401,28 @@ async function switchVideoRef(bvid, page) {
 async function regenerateNodes() {
   const g = activeGuide();
   if (!g) { toast('当前没有攻略'); return; }
+  if (g.source === 'douyin' && g.dyId) {
+    if (navBusy) return;
+    navBusy = true;
+    try {
+      toast('正在解析抖音视频…');
+      const dd = await apiJson('/api/douyin?url=' + encodeURIComponent('https://www.douyin.com/video/' + g.dyId));
+      const dn = dd.nodes || [];
+      if (!dn.length) { toast('这条抖音没有时间轴节点；可用「＋ 步骤」手动加'); renderAll(); return; }
+      if (g.steps.length && !window.confirm(`用自动生成的 ${dn.length} 个节点替换现有 ${g.steps.length} 步？`)) return;
+      g.steps = nodesToSteps(dn);
+      g.current = 0;
+      save();
+      applyStage();
+      renderAll();
+      toast('已生成 ' + dn.length + ' 个抖音节点');
+    } catch (e) {
+      toast('抖音解析失败：' + e.message);
+    } finally {
+      navBusy = false;
+    }
+    return;
+  }
   if (!g.bvid) { toast('当前攻略没有 B 站视频'); return; }
   if (navBusy) return;
   navBusy = true;
@@ -2645,10 +2682,15 @@ function renderHubResults() {
   if (hub.view === 'search') {
     const st = hub.search;
     if (!st.loading && !st.items.length && !st.error) {
-      box.appendChild(mkEl('div', 'hub-empty', st.page ? '没有找到结果' : (hub.query ? '没有找到结果' : '输入关键词后搜索')));
+      const emptyMsg = hub.tab === 'douyin'
+        ? '粘贴抖音分享链接（如 https://v.douyin.com/xxxx/ 或 https://www.douyin.com/video/…），点「解析」把它加入成一条攻略'
+        : (st.page ? '没有找到结果' : (hub.query ? '没有找到结果' : '输入关键词后搜索'));
+      box.appendChild(mkEl('div', 'hub-empty', emptyMsg));
     }
-    for (const item of st.items) {
-      box.appendChild(hub.tab === 'user' ? makeUserCard(item) : makeVideoCard(item));
+    if (hub.tab !== 'douyin') {
+      for (const item of st.items) {
+        box.appendChild(hub.tab === 'user' ? makeUserCard(item) : makeVideoCard(item));
+      }
     }
     more = !st.loading && !st.error && st.page > 0 && st.page < st.totalPages;
   } else if (hub.view === 'up') {
@@ -2724,10 +2766,13 @@ function renderHub() {
   if (searchView) {
     qi.placeholder = hub.tab === 'user'
       ? '输入 UP 主名字，比如：python懒人智能'
-      : '输入关键词，比如：原神 宝箱 攻略';
+      : (hub.tab === 'douyin' ? '粘贴抖音分享链接或 视频链接' : '输入关键词，比如：原神 宝箱 攻略');
   }
   const searchBtn = $('#hubSearch');
-  if (searchBtn) searchBtn.disabled = !!hub.search.loading;
+  if (searchBtn) {
+    searchBtn.textContent = hub.tab === 'douyin' ? '解析' : '搜索';
+    searchBtn.disabled = !!hub.search.loading;
+  }
 
   if (searchView) {
     hubNote('');
@@ -2774,6 +2819,47 @@ async function doHubSearch(page) {
   }
   st.loading = false;
   if (hub.view === 'search') renderHub();
+}
+
+async function douyinOpen(text) {
+  const q = String(text || '').trim();
+  if (!q) { toast('先粘贴抖音分享链接'); return; }
+  toast('正在解析抖音视频…');
+  try {
+    const d = await apiJson('/api/douyin?url=' + encodeURIComponent(q));
+    const aweme = String(d.aweme_id || '');
+    if (!aweme) throw new Error('没有拿到视频 id');
+    let g = S.guides.find((x) => x.source === 'douyin' && x.dyId === aweme);
+    const steps = nodesToSteps(d.nodes || []);
+    if (!g) {
+      g = {
+        id: uid(), name: String(d.title || ('抖音视频 ' + aweme)).slice(0, 80),
+        source: 'douyin', dyId: aweme,
+        bvid: '', aid: '', cid: 0, stream: false, page: 1, pages: [], season: null,
+        videoTitle: String(d.title || '').slice(0, 200), owner: String(d.author || '').slice(0, 80),
+        cover: String(d.cover || ''), playTime: 0, steps, current: 0,
+        createdAt: Date.now(), lastActive: Date.now()
+      };
+      S.guides.push(g);
+    } else {
+      g.videoTitle = String(d.title || g.videoTitle).slice(0, 200);
+      g.owner = String(d.author || g.owner).slice(0, 80);
+      g.cover = String(d.cover || g.cover);
+      if (steps.length) g.steps = steps;
+      g.lastActive = Date.now();
+    }
+    if (!g.steps || !g.steps.length) {
+      g.steps = [{ id: uid(), t: null, title: String(d.title || '开始跟播').slice(0, 80), note: '抖音视频没有时间轴，可手动加步骤', dir: 'auto', done: false }];
+    }
+    S.activeId = g.id;
+    save();
+    applyStage();
+    renderAll();
+    closeHub();
+    toast('已加入抖音攻略：' + String(g.name).slice(0, 26));
+  } catch (e) {
+    toast('抖音解析失败：' + e.message);
+  }
 }
 
 function openUp(user) {
@@ -3319,12 +3405,12 @@ function bind() {
   $('#hubMore').addEventListener('click', hubMore);
   $$('#hubTabs button').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const tab = btn.dataset.tab === 'video' ? 'video' : 'user';
+      const tab = btn.dataset.tab === 'video' ? 'video' : (btn.dataset.tab === 'douyin' ? 'douyin' : 'user');
       if (hub.tab === tab) return;
       hub.tab = tab;
       hub.query = ($('#hubQuery').value || '').trim();
       hub.search = { loading: false, items: [], page: 0, totalPages: 0, total: 0, error: '' };
-      if (hub.query) doHubSearch(1);
+      if (hub.query && tab !== 'douyin') doHubSearch(1);
       else renderHub();
     });
   });
@@ -3338,6 +3424,10 @@ function bind() {
   });
   $('#hubSearch').addEventListener('click', () => {
     hub.query = ($('#hubQuery').value || '').trim();
+    if (hub.tab === 'douyin') {
+      douyinOpen(hub.query);
+      return;
+    }
     hub.search = { loading: false, items: [], page: 0, totalPages: 0, total: 0, error: '' };
     doHubSearch(1);
   });
@@ -3415,7 +3505,7 @@ function bind() {
 }
 
 /* ---------- 版本更新检查 & 问题反馈 ---------- */
-let GU_VERSION = '1.1.1';
+let GU_VERSION = '1.2.0';
 let GU_REPO = '';
 let GU_UPDATE_SHOWN = false;
 

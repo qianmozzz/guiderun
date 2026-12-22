@@ -16,3 +16,4 @@ shell/cdp_*.js
 shell/*.png
 shell/*.js
 .edge-test*/
+dy_cookies.txt
