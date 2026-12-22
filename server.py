@@ -402,6 +402,46 @@ def api_login_start(body):
     return {'platform': name, 'state': 'running', 'message': _LOGIN['message']}
 
 
+_login_check_cache = {'t': 0.0, 'data': None}
+
+
+def api_login_check():
+    """启动时检查 B 站 / 抖音登录态（60 秒缓存）。"""
+    now = time.time()
+    if _login_check_cache['data'] and now - _login_check_cache['t'] < 60:
+        return _login_check_cache['data']
+    out = {'bilibili': {'configured': False, 'loggedIn': False, 'name': '', 'message': ''},
+           'douyin': {'configured': False, 'loggedIn': False, 'message': ''}}
+    # B 站：有 SESSDATA 就调 nav 看 isLogin
+    sess = _bili_sessdata()
+    out['bilibili']['configured'] = bool(sess)
+    if sess:
+        try:
+            s = make_session()
+            nav = s.get(NAV_URL, timeout=8).json()
+            d = nav.get('data') or {}
+            out['bilibili']['loggedIn'] = bool(d.get('isLogin'))
+            out['bilibili']['name'] = d.get('uname') or ''
+            if not d.get('isLogin'):
+                out['bilibili']['message'] = 'SESSDATA 已过期'
+        except Exception:
+            out['bilibili']['message'] = '检查 B 站登录态失败'
+    # 抖音：有 cookie 就用搜索接口探一下（成功=登录有效；2483=未登录/过期）
+    ck = (os.environ.get('DOUYIN_COOKIE') or '').strip() or _cfg_value('douyin', 'cookie')
+    out['douyin']['configured'] = bool(ck)
+    if ck:
+        try:
+            api_douyin_search('抖音', 0)
+            out['douyin']['loggedIn'] = True
+        except BiliError as e:
+            out['douyin']['message'] = e.message
+        except Exception:
+            out['douyin']['message'] = '检查抖音登录态失败'
+    data = {'ok': True, **out}
+    _login_check_cache.update(t=now, data=data)
+    return data
+
+
 def api_login_status(name):
     with _LOGIN_LOCK:
         if name and _LOGIN.get('platform') and name != _LOGIN.get('platform'):
@@ -2267,6 +2307,8 @@ class Handler(BaseHTTPRequestHandler):
             return api_douyin_user((qs.get('sec_uid') or [''])[0], (qs.get('cursor') or ['0'])[0])
         if path == '/api/login/status':
             return api_login_status((qs.get('platform') or [''])[0])
+        if path == '/api/login/check':
+            return api_login_check()
         if path == '/api/search':
             kind = (qs.get('type') or ['user'])[0]
             query = (qs.get('q') or [''])[0]
