@@ -1,0 +1,19 @@
+﻿跟跑助手 · 手机运行版（Termux，不是 APK）
+
+1. 手机上装 Termux（F-Droid 版：https://f-droid.org/packages/com.termux/）
+2. 打开 Termux，先给存储权限：
+   termux-setup-storage
+3. 把本 zip 传进手机（QQ 我的手机 / 直接下载），在 Termux 里执行：
+   pkg install -y python git tesseract unzip
+   cd ~/storage/downloads
+   unzip guiderun-phone.zip -d ~
+   cd ~/guiderun
+   bash tools/termux-setup.sh
+4. 手机浏览器打开 http://127.0.0.1:8765/
+   要停：回到 Termux 按 Ctrl+C
+
+说明：
+- 这是「手机本地跑」：服务(Python)+网页在手机里，不需要电脑开着。
+- 手机上不可用：自动续播(识屏OCR 拿不到手机屏幕)、置顶小窗(浏览器没有 Document PiP)、编 Windows exe。
+- 节点暂停后点「已收集，继续」手动继续即可。
+- 字幕源(可选)：在 ~/guiderun/config.ini 里 [bili] 填 sessdata，拿法见 README。
