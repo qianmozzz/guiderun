@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """GuideRun local server.
 
 Serves the static PWA and a small Bilibili bridge:
@@ -43,7 +43,7 @@ except Exception:  # watch features report unavailable, the rest still works
 ROOT = os.path.dirname(os.path.abspath(__file__))
 HOST = os.environ.get('HOST', '127.0.0.1')
 PORT = int(os.environ.get('PORT', '8765'))
-APP_VERSION = '1.2.0'
+APP_VERSION = '1.2.1'
 
 UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
@@ -975,6 +975,164 @@ def fallback_search_up(uname, mid, page):
     return items, int(data.get('numPages') or 0)
 
 
+SEASONS_URL = API + '/x/polymer/web-space/seasons_series_list'
+SEASONS_ARCH_URL = API + '/x/polymer/web-space/seasons_archives_list'
+SERIES_ARCH_URL = API + '/x/series/archives'
+
+
+def _cache_drop(key):
+    with _cache_lock:
+        _cache.pop(key, None)
+
+
+def _get_json(session, url, params, referer, origin='https://www.bilibili.com'):
+    """普通（非 wbi）接口取 JSON，统一错误码。"""
+    try:
+        r = session.get(url, params=params, timeout=15,
+                        headers={'Referer': referer, 'Origin': origin})
+    except requests.RequestException:
+        raise BiliError('network', '连接 B 站失败')
+    if r.status_code == 412:
+        raise BiliError('risk', 'B 站风控拦截（HTTP 412），请稍后重试')
+    if r.status_code != 200:
+        raise BiliError('http', 'B 站返回 HTTP %d' % r.status_code)
+    try:
+        j = r.json()
+    except ValueError:
+        raise BiliError('json', 'B 站返回了非 JSON 数据')
+    code = j.get('code')
+    if code not in (0, None):
+        raise BiliError('bili_%s' % code, str(j.get('message') or ('B 站返回错误码 %s' % code)))
+    return j
+
+
+def api_up_collections(mid):
+    """合集(season) / 系列(series) 列表——这条路基本不吃空间接口的风控。"""
+    try:
+        mid = int(mid)
+    except (TypeError, ValueError):
+        raise BiliError('bad_request', 'UP 主 mid 不正确')
+    key = ('colls', mid)
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
+    s = make_session()
+    ref = 'https://space.bilibili.com/%d/video' % mid
+    j = _get_json(s, SEASONS_URL, {'mid': mid, 'page_num': 1, 'page_size': 20,
+                                   'web_location': '333.1387'}, ref)
+    il = (j.get('data') or {}).get('items_lists') or {}
+    seasons = []
+    for x in (il.get('seasons_list') or []):
+        meta = x.get('meta') or {}
+        seasons.append({'id': meta.get('season_id'), 'name': strip_html(meta.get('name')),
+                        'total': meta.get('total') or 0,
+                        'cover': norm_img(meta.get('cover') or '')})
+    series = []
+    for x in (il.get('series_list') or []):
+        meta = x.get('meta') or {}
+        series.append({'id': meta.get('series_id'), 'name': strip_html(meta.get('name')),
+                       'total': meta.get('total') or 0,
+                       'cover': norm_img(meta.get('cover') or '')})
+    out = {'mid': mid, 'seasons': [x for x in seasons if x['id']], 'series': [x for x in series if x['id']]}
+    cache_set(key, out, 900)
+    return out
+
+
+def api_season_archives(mid, season_id, page=1, page_size=100):
+    try:
+        mid = int(mid)
+        season_id = int(season_id)
+    except (TypeError, ValueError):
+        raise BiliError('bad_request', '合集参数不正确')
+    page = max(1, int(page or 1))
+    key = ('season', mid, season_id, page, page_size)
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
+    s = make_session()
+    ref = 'https://space.bilibili.com/%d/video' % mid
+    j = _get_json(s, SEASONS_ARCH_URL, {'mid': mid, 'season_id': season_id,
+                                        'sort_reverse': 'true', 'page_num': page,
+                                        'page_size': page_size}, ref)
+    d = j.get('data') or {}
+    arcs = d.get('archives') or []
+    meta = d.get('meta') or {}
+    items = [map_archive(a) for a in arcs if isinstance(a, dict) and a.get('bvid')]
+    total = meta.get('total') or len(items)
+    out = {'mid': mid, 'season_id': season_id, 'items': items, 'page': page,
+           'total': total, 'totalPages': int(math.ceil(total / page_size)) if total else 1,
+           'name': strip_html(meta.get('name') or '')}
+    cache_set(key, out, 900)
+    return out
+
+
+def api_series_archives(mid, series_id, page=1, page_size=30):
+    try:
+        mid = int(mid)
+        series_id = int(series_id)
+    except (TypeError, ValueError):
+        raise BiliError('bad_request', '系列参数不正确')
+    key = ('series', mid, series_id, page)
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
+    s = make_session()
+    ref = 'https://space.bilibili.com/%d/video' % mid
+    j = _get_json(s, SERIES_ARCH_URL, {'mid': mid, 'series_id': series_id, 'only_normal': 'true',
+                                       'sort': 'desc', 'pn': page, 'ps': page_size}, ref)
+    arcs = (j.get('data') or {}).get('archives') or []
+    items = [map_archive(a) for a in arcs if isinstance(a, dict) and a.get('bvid')]
+    out = {'mid': mid, 'series_id': series_id, 'items': items, 'page': page,
+           'total': len(items), 'totalPages': 1}
+    cache_set(key, out, 900)
+    return out
+
+
+COLL_SKIP_RE = re.compile(r'直播|回放|录播|杂谈|切片|整活|日常|闲聊|投稿合集$')
+
+
+def up_videos_from_collections(mid, uname='', limit=150):
+    """风控兜底：把该 UP 的合集/系列稿件聚合回来（不吃空间接口）。
+    跳过直播回放类合集，攻略类标题排前面。"""
+    items = []
+    seen = set()
+    try:
+        colls = api_up_collections(mid)
+    except BiliError:
+        return items
+    pools = []
+    for sea in colls.get('seasons') or []:
+        if COLL_SKIP_RE.search(sea.get('name') or ''):
+            continue
+        pools.append(('season', sea))
+    for ser in colls.get('series') or []:
+        if COLL_SKIP_RE.search(ser.get('name') or ''):
+            continue
+        pools.append(('series', ser))
+    # 合集(season) 通常是作者整理的攻略集，优先
+    pools.sort(key=lambda x: 0 if x[0] == 'season' else 1)
+    for kind, coll in pools:
+        if len(items) >= limit:
+            break
+        try:
+            if kind == 'season':
+                r = api_season_archives(mid, coll['id'], 1)
+            else:
+                r = api_series_archives(mid, coll['id'], 1)
+        except BiliError:
+            continue
+        for it in r.get('items') or []:
+            if it.get('bvid') in seen:
+                continue
+            seen.add(it.get('bvid'))
+            it['author'] = uname
+            it['mid'] = mid
+            it['collection'] = coll.get('name') or ''
+            items.append(it)
+    items.sort(key=lambda x: (0 if _is_guide_title(x.get('title')) else 1, -(x.get('pubdate') or 0)))
+    return items[:limit]
+
+
 def api_up(mid, page, order, uname=''):
     try:
         mid = int(mid)
@@ -986,8 +1144,18 @@ def api_up(mid, page, order, uname=''):
     hit = cache_get(key)
     if hit is not None:
         return hit
+    data = None
     risk_msg = None
-    if not cache_get(('up_risk', mid)):
+    # 412 是间歇性的：重试 3 次（清风控缓存 + 重置节流计时），实测多数第二次就过
+    for attempt in range(3):
+        if attempt:
+            _cache_drop(('up_risk', mid))
+            with _space_lock:
+                _space_last[0] = 0.0
+            time.sleep(5 * attempt)
+        if cache_get(('up_risk', mid)) and attempt == 0:
+            risk_msg = 'B 站空间接口暂时被风控'
+            continue
         try:
             with _space_lock:
                 wait = 2.5 - (time.time() - _space_last[0])
@@ -1013,45 +1181,69 @@ def api_up(mid, page, order, uname=''):
                     }, signed=True)
                 finally:
                     _space_last[0] = time.time()
+            risk_msg = None
+            break
         except BiliError as e:
             if e.code in ('risk', 'http', 'json', 'network'):
-                cache_set(('up_risk', mid), True, 60)
+                cache_set(('up_risk', mid), True, 45)
                 risk_msg = e.message
+                data = None
             else:
                 raise
-    else:
-        risk_msg = 'B 站空间接口暂时被风控'
-    if risk_msg:
-        if uname:
+    if data is not None:
+        vlist = ((data.get('list') or {}).get('vlist') or [])
+        items = [map_video_item(v, space=True) for v in vlist if isinstance(v, dict) and v.get('bvid')]
+        pinfo = data.get('page') or {}
+        total = pinfo.get('count') or pinfo.get('total') or len(items)
+        ps = pinfo.get('ps') or 30
+        out = {
+            'mid': mid,
+            'items': items,
+            'page': page,
+            'total': total,
+            'totalPages': int(math.ceil(total / ps)) if total else 1,
+            'fallback': False,
+        }
+        cache_set(key, out, 300)
+        return out
+    # 重试仍失败 → 先走合集/系列（不易风控），再走站内搜索匹配
+    if page == 1:
+        try:
+            coll_items = up_videos_from_collections(mid, uname)
+        except BiliError:
+            coll_items = []
+        if coll_items:
+            out = {
+                'mid': mid,
+                'items': coll_items,
+                'page': page,
+                'total': None,
+                'totalPages': 1,
+                'fallback': True,
+                'via': 'collections',
+                'message': '空间接口被风控，已改用该 UP 的合集/系列聚合（共 %d 条，按时间倒序）。' % len(coll_items),
+            }
+            cache_set(key, out, 180)
+            return out
+    if uname:
+        try:
             items, num_pages = fallback_search_up(uname, mid, page)
-            if items:
-                out = {
-                    'mid': mid,
-                    'items': items,
-                    'page': page,
-                    'total': None,
-                    'totalPages': num_pages or page,
-                    'fallback': True,
-                    'message': 'B 站空间接口被风控，以下为站内搜索匹配到的投稿，可能不全；稍后重试可恢复完整列表。',
-                }
-                cache_set(key, out, 60)
-                return out
-        raise BiliError('risk', risk_msg + '（可稍后重试，或先看合集/列表）')
-    vlist = ((data.get('list') or {}).get('vlist') or [])
-    items = [map_video_item(v, space=True) for v in vlist if isinstance(v, dict) and v.get('bvid')]
-    pinfo = data.get('page') or {}
-    total = pinfo.get('count') or pinfo.get('total') or len(items)
-    ps = pinfo.get('ps') or 30
-    out = {
-        'mid': mid,
-        'items': items,
-        'page': page,
-        'total': total,
-        'totalPages': int(math.ceil(total / ps)) if total else 1,
-        'fallback': False,
-    }
-    cache_set(key, out, 300)
-    return out
+        except BiliError:
+            items, num_pages = [], 0
+        if items:
+            out = {
+                'mid': mid,
+                'items': items,
+                'page': page,
+                'total': None,
+                'totalPages': num_pages or page,
+                'fallback': True,
+                'via': 'search',
+                'message': 'B 站空间接口被风控，以下为站内搜索匹配到的投稿，可能不全；稍后重试可恢复完整列表。',
+            }
+            cache_set(key, out, 90)
+            return out
+    raise BiliError('risk', (risk_msg or 'B 站空间接口被风控') + '（合集也取不到；稍后重试）')
 
 
 def api_seasons(mid, page):
@@ -2418,6 +2610,14 @@ class Handler(BaseHTTPRequestHandler):
             page = int((qs.get('page') or ['1'])[0] or 1)
             order = (qs.get('order') or ['pubdate'])[0]
             return api_up(mid, page, order, (qs.get('uname') or [''])[0])
+        if path == '/api/up/collections':
+            return api_up_collections((qs.get('mid') or [''])[0])
+        if path == '/api/up/season':
+            return api_season_archives((qs.get('mid') or [''])[0], (qs.get('season_id') or ['0'])[0],
+                                       int((qs.get('page') or ['1'])[0] or 1))
+        if path == '/api/up/series':
+            return api_series_archives((qs.get('mid') or [''])[0], (qs.get('series_id') or ['0'])[0],
+                                       int((qs.get('page') or ['1'])[0] or 1))
         if path == '/api/seasons':
             mid = (qs.get('mid') or [''])[0]
             page = int((qs.get('page') or ['1'])[0] or 1)

@@ -1,7 +1,7 @@
 {
-  "version": "1.2.0",
+  "version": "1.2.1",
   "url": "https://github.com/qianmozzz/guiderun/releases/latest",
-  "size": 85231170,
-  "sha256": "5720918c589e5ffbf9478ec14eb2602accc65826ceb8678a3462f0fbdf250c42",
-  "note": "1.2.0：抖音第二来源（链接/搜索/UP投稿，内置 a_bogus 签名）、应用内抖音/B站扫码登录、共用搜索框、手机 Termux 说明与脚本"
+  "size": 85233619,
+  "sha256": "9accd5878c78de87f83b8c126f69988ba5f91624e75d7ebba837b3411116d14a",
+  "note": "1.2.1：空间接口412自动重试+合集兜底，影月月/叫我棉被等大UP的投稿能正常列出；抖音为第二来源、应用内扫码登录、平台筛选与UP攻略数门槛"
 }

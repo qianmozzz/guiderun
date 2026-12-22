@@ -122,6 +122,18 @@
 - **搜索 / UP 投稿**：`GET /api/douyin/search?q=<词>`、`GET /api/douyin/user?sec_uid=<用户>`，用内置纯 Python `a_bogus` 签名（`tools/dy_abogus/abogus.py`，来源 amxsa/douyin_abogus_python，依赖 `gmssl`，已打进便携运行时）。这两个接口抖音要求登录态：在 `config.ini` 的 `[douyin] cookie =` 填浏览器登录后 douyin.com 请求的整段 Cookie（含 sessionid、UIFID）；没填时页面会提示「需填 Cookie」。没 cookie 也能用视频链接解析（分享页免登录）。
 - 共用一个搜索框：在「搜攻略视频」里搜一次，结果下方会追加「抖音」分区（有 cookie 时）。
 
+## 空间接口被风控（412）时怎么还能看到大 UP 的投稿
+
+B 站 `space/wbi/arc/search` 会间歇性回 **HTTP 412**（实测一次批量核验 54 个 UP 里有 36 次被拦），名字响的大 UP 反而更容易撞上。现在 `api_up` 是三级链路，任一级成功就返回：
+
+| 级 | 通道 | 说明 |
+|---|---|---|
+| 1 | `space/wbi/arc/search` **重试 3 次** | 每次清风控缓存 + 重置 2.5s 节流计时，退避 0/5/10 秒；实测 412 多半是间歇的，第二次就过 |
+| 2 | **合集/系列聚合**（不吃空间接口） | `x/polymer/web-space/seasons_series_list` → `seasons_archives_list`（page_size 最大 100）/ `x/series/archives`；跳过「直播回放/杂谈/切片」类合集，攻略类标题排前，最多聚合 150 条。实测 5 个 UP 全部 `code=0`，从不 412 |
+| 3 | 站内搜索按 UP 名 + mid 过滤 | 最后兜底，可能不全 |
+
+实测（2026-12-22）：`你的影月月`（mid 431073645）总投稿 2409、`叫我棉被`（mid 6014992）总投稿 3101，都能正常列出；`莴苣某人` 空间接口被风控时用合集聚合拿到 150 条（142 条攻略类）。新增接口：`GET /api/up/collections?mid=`、`GET /api/up/season?mid=&season_id=`、`GET /api/up/series?mid=&series_id=`。
+
 
 
 ## 应用内登录（抖音 / B 站）
