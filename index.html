@@ -1,0 +1,3429 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#05070d">
+<meta name="description" content="跟跑助手电脑版：B站视频、自动宝箱节点、置顶小窗、智能跟播。">
+<title>跟跑助手</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{
+  --bg:#05070d;
+  --panel:#0b1322;
+  --line:rgba(0,234,255,.16);
+  --cyan:#00eaff;
+  --amber:#eaff00;
+  --pink:#ff2f7e;
+  --text:#eaf6ff;
+  --muted:#8fa6bd;
+  --dim:#5f738a;
+  --ok:#46f3ab;
+  --danger:#ff4d6d;
+  --r:14px;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:system-ui,-apple-system,"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{color-scheme:dark;-webkit-text-size-adjust:100%}
+body{
+  margin:0;min-height:100vh;font-family:var(--sans);color:var(--text);
+  background:
+    radial-gradient(900px 460px at 4% -12%, rgba(0,234,255,.12), transparent 62%),
+    radial-gradient(700px 460px at 102% -4%, rgba(234,255,0,.055), transparent 58%),
+    radial-gradient(720px 520px at 50% 112%, rgba(123,107,255,.10), transparent 64%),
+    var(--bg);
+}
+body::before{
+  content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+  background:repeating-linear-gradient(0deg, rgba(255,255,255,.022) 0 1px, transparent 1px 3px);
+  opacity:.5;
+}
+button,.btn{font:inherit;color:inherit;-webkit-tap-highlight-color:transparent}
+button{cursor:pointer}
+.btn,.mini,.chip,.icon{
+  background:rgba(10,18,32,.72);border:1px solid var(--line);color:var(--text);
+  border-radius:10px;cursor:pointer;text-decoration:none;
+  transition:border-color .18s,background .18s,transform .08s;
+}
+.btn{min-height:44px;padding:0 14px;font-size:14px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.mini{min-height:36px;padding:0 10px;font-size:12px;display:inline-flex;align-items:center;justify-content:center;gap:5px}
+.chip{min-height:36px;padding:0 10px;font-size:12px;display:inline-flex;align-items:center;justify-content:center;gap:5px}
+.icon{width:40px;height:40px;display:grid;place-items:center;font-size:18px;line-height:1}
+.btn:hover,.mini:hover,.chip:hover,.icon:hover{border-color:rgba(0,234,255,.45)}
+.btn:active,.mini:active,.chip:active,.icon:active{transform:scale(.97)}
+.btn:disabled,.mini:disabled{opacity:.38;pointer-events:none}
+.btn.primary{background:linear-gradient(180deg, rgba(0,234,255,.22), rgba(0,234,255,.09));border-color:rgba(0,234,255,.55);color:#e9ffff;box-shadow:0 0 24px rgba(0,234,255,.13)}
+.btn.danger{color:#ffd6de;border-color:rgba(255,77,109,.45);background:rgba(255,77,109,.10)}
+.btn.donebtn{background:rgba(70,243,171,.14);border-color:rgba(70,243,171,.45);color:#d9fff0}
+.hubbtn{min-height:38px;padding:0 11px;font-size:13px;font-weight:600;color:var(--cyan);border-color:rgba(0,234,255,.32);background:rgba(0,234,255,.06)}
+.topbar{
+  position:sticky;top:0;z-index:30;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:8px max(12px,env(safe-area-inset-right)) 8px max(12px,env(safe-area-inset-left));
+  background:rgba(5,7,13,.84);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  border-bottom:1px solid rgba(0,234,255,.10);
+}
+.brand{display:flex;align-items:center;gap:8px;min-width:0}
+.mark{width:30px;height:30px;flex:none;display:grid;place-items:center;color:var(--cyan);border:1px solid rgba(0,234,255,.3);border-radius:8px;font-size:14px;background:rgba(0,234,255,.06);box-shadow:0 0 18px rgba(0,234,255,.16)}
+.brand b{display:block;font-size:14px;letter-spacing:.06em;line-height:1.1}
+.brand small{display:block;font-family:var(--mono);font-size:8px;color:var(--cyan);letter-spacing:.2em;opacity:.8;margin-top:2px}
+.top-actions{display:flex;gap:6px;align-items:center;flex:none}
+#guideSel{
+  width:clamp(78px,34vw,240px);min-height:38px;background:rgba(8,16,28,.9);color:var(--text);
+  border:1px solid var(--line);border-radius:10px;padding:0 8px;font-size:13px;text-overflow:ellipsis;
+}
+main{
+  position:relative;z-index:1;max-width:920px;margin:0 auto;
+  padding:10px 12px calc(28px + env(safe-area-inset-bottom));
+  display:flex;flex-direction:column;gap:10px;
+}
+.panel{
+  background:linear-gradient(180deg, rgba(11,19,34,.9), rgba(7,12,22,.92));
+  border:1px solid var(--line);border-radius:var(--r);overflow:hidden;
+  box-shadow:0 12px 36px rgba(0,0,0,.35);
+}
+.stagewrap{padding:8px}
+.stage{position:relative;border-radius:12px;overflow:hidden;background:#000;display:flex;align-items:center;justify-content:center}
+.stage.local{min-height:120px}
+.stage.bili{aspect-ratio:16/9}
+.stage.empty{aspect-ratio:16/9;background:repeating-linear-gradient(45deg, rgba(0,234,255,.03) 0 10px, transparent 10px 20px),#060b14;border:1px dashed rgba(0,234,255,.2)}
+#vid{display:none;width:100%;max-height:58vh;background:#000;object-fit:contain}
+.stage.local #vid{display:block}
+#biliFrame{display:none;position:absolute;inset:0;width:100%;height:100%;border:0}
+.stage.bili #biliFrame{display:block}
+.empty{display:none;text-align:center;padding:24px 14px;color:var(--muted)}
+.stage.empty .empty{display:block}
+.stage-loading{
+  position:absolute;inset:0;z-index:3;display:flex;align-items:center;justify-content:center;
+  background:rgba(2,6,12,.72);color:var(--text);font-size:13px;backdrop-filter:blur(2px);
+}
+.stage-loading::before{
+  content:"";width:16px;height:16px;margin-right:8px;border-radius:50%;
+  border:2px solid rgba(0,234,255,.25);border-top-color:var(--cyan);animation:gr-spin 1s linear infinite;
+}
+.pipnote{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px;background:rgba(2,6,12,.55);pointer-events:none;z-index:2}
+@keyframes gr-spin{to{transform:rotate(360deg)}}
+.emptyIcon{font-size:26px;color:var(--cyan);opacity:.7;margin-bottom:4px}
+.empty p{margin:0 0 12px;font-size:14px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.stage .row{justify-content:center}
+.videobar{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 2px 0;flex-wrap:wrap}
+.videobar>div{display:none;gap:6px;flex-wrap:wrap;align-items:center}
+.stagewrap[data-mode="local"] #vbLocal,
+.stagewrap[data-mode="stream"] #vbLocal,
+.stagewrap[data-mode="stream"] #vbBili,
+.stagewrap[data-mode="bili"] #vbBili,
+.stagewrap[data-mode="none"] #vbNone{display:flex}
+.videobar label.chip{cursor:pointer}
+.videobar input[type=checkbox]{width:16px;height:16px;accent-color:var(--cyan);margin:0}
+.vtime{font-family:var(--mono);font-size:11px;color:var(--muted);padding:0 2px}
+.now{padding:13px 14px 12px;position:relative}
+.now::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:linear-gradient(180deg,var(--cyan),transparent 72%);opacity:.75}
+.nowhead{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:var(--muted);letter-spacing:.03em}
+.nowlabel b{color:var(--cyan);font-family:var(--mono);font-size:16px}
+.now-right{display:flex;align-items:center;gap:6px}
+#doneCount{font-family:var(--mono);color:var(--muted);font-size:11px;border:1px solid var(--line);padding:3px 8px;border-radius:99px}
+h1#nowTitle{margin:8px 0 4px;font-size:clamp(19px,5.2vw,26px);line-height:1.35;letter-spacing:.01em;word-break:break-word}
+.note{margin:0 0 10px;color:var(--muted);font-size:13.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
+.note:empty{display:none}
+.nowbody{display:grid;grid-template-columns:96px 1fr;gap:12px;align-items:center}
+.compass{width:96px;height:96px}
+.compass svg{width:100%;height:100%;display:block;overflow:visible}
+.nowmeta{min-width:0;display:flex;flex-direction:column;gap:7px;align-items:flex-start}
+.timepill{font-family:var(--mono);font-size:13px;color:var(--cyan);letter-spacing:.04em}
+.dirtext{font-size:12px;color:var(--muted)}
+.dirtext b{color:var(--amber)}
+.navbtns{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:10px}
+.navbtns .btn{min-height:44px;padding:0 8px;font-size:13px;width:100%}
+.steps{padding:12px 12px 10px}
+.sechead{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.sechead b{font-size:14px;letter-spacing:.04em}
+.sechead small{color:var(--dim);font-size:11px;font-family:var(--mono);margin-left:4px}
+.steplist{display:flex;flex-direction:column;gap:6px;max-height:46vh;overflow:auto;padding-right:2px}
+.steplist::-webkit-scrollbar{width:6px}
+.steplist::-webkit-scrollbar-thumb{background:rgba(0,234,255,.2);border-radius:99px}
+.step{display:grid;grid-template-columns:34px minmax(0,1fr) 32px;gap:8px;align-items:center;padding:8px;border:1px solid transparent;border-left:2px solid transparent;border-radius:10px;background:rgba(255,255,255,.02);cursor:pointer}
+.step:hover{background:rgba(0,234,255,.05)}
+.step.current{border-color:rgba(0,234,255,.28);border-left-color:var(--cyan);background:rgba(0,234,255,.07)}
+.step.done .st-title{color:var(--dim);text-decoration:line-through}
+.step.done .st-time{opacity:.55}
+.step .chk{width:32px;height:32px;border-radius:50%;border:1px solid rgba(0,234,255,.28);background:transparent;color:transparent;font-size:14px;display:grid;place-items:center}
+.step.done .chk{background:rgba(70,243,171,.14);border-color:rgba(70,243,171,.5);color:var(--ok)}
+.step-main{min-width:0;display:flex;flex-direction:column;gap:2px}
+.step-line{display:flex;align-items:center;gap:8px;min-width:0}
+.st-time{font-family:var(--mono);font-size:12px;color:var(--cyan);border:1px solid rgba(0,234,255,.2);border-radius:6px;padding:1px 5px;flex:none;text-decoration:none;background:transparent}
+.st-time:disabled{opacity:.3;border-color:transparent}
+.st-title{font-size:14px;line-height:1.4;word-break:break-word}
+.st-note{font-size:11.5px;color:var(--dim);line-height:1.4;word-break:break-word}
+.st-edit{width:32px;height:32px;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--dim);font-size:15px}
+.step:hover .st-edit{color:var(--cyan)}
+.hint{margin:8px 0 0;color:var(--dim);font-size:11.5px;line-height:1.5}
+.pickerbar{padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+.picker-row{display:flex;align-items:center;gap:8px}
+.picker-label{font-size:12px;color:var(--muted);flex:none;max-width:46%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.picker-row select{
+  flex:1;min-width:0;min-height:38px;background:rgba(8,16,28,.9);color:var(--text);
+  border:1px solid var(--line);border-radius:10px;padding:0 8px;font-size:13px;text-overflow:ellipsis;
+}
+.watchbar{
+  padding:9px 11px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  border-color:rgba(234,255,0,.24);
+}
+.watch-main{display:flex;flex-direction:column;gap:3px;flex:1;min-width:170px}
+.watch-main b{font-size:13px;color:var(--amber);letter-spacing:.03em}
+.watch-main span{font-size:12px;color:var(--muted);line-height:1.5;word-break:break-word}
+#watchBar .row{flex:none}
+#watchAvail.ok{color:var(--ok)}
+#watchAvail.bad{color:var(--danger)}
+#btnExitCompact{
+  display:none;position:fixed;z-index:50;top:calc(8px + env(safe-area-inset-top));right:10px;
+  min-height:36px;padding:0 12px;font-size:12px;background:rgba(5,7,13,.9);border:1px solid rgba(0,234,255,.45);
+  color:var(--text);border-radius:99px;box-shadow:0 4px 16px rgba(0,0,0,.4);
+}
+#btnFloatCompact{
+  display:none;position:fixed;z-index:50;top:calc(8px + env(safe-area-inset-top));right:96px;
+  min-height:36px;padding:0 12px;font-size:12px;background:rgba(5,7,13,.9);border:1px solid rgba(234,255,0,.45);
+  color:var(--amber);border-radius:99px;box-shadow:0 4px 16px rgba(0,0,0,.4);
+}
+body.compact .topbar,body.compact #stepsPanel,body.compact .videobar,body.compact .nowhead{display:none!important}
+body.compact main{padding:8px;gap:8px}
+body.compact #nowCard{order:-1;padding:12px 13px}
+body.compact #watchBar{order:-2}
+body.compact .note{font-size:14px}
+body.compact #btnExitCompact{display:inline-flex;align-items:center}
+body.compact #btnFloatCompact{display:inline-flex;align-items:center}
+dialog.sheet{
+  width:min(520px, calc(100vw - 24px));max-height:86vh;border:1px solid rgba(0,234,255,.22);
+  border-radius:16px;background:#08101d;color:var(--text);padding:0;margin:auto;
+  box-shadow:0 30px 80px rgba(0,0,0,.6);
+}
+dialog.sheet::backdrop{background:rgba(2,4,8,.72);backdrop-filter:blur(4px)}
+.sheet-body{padding:16px;display:flex;flex-direction:column;gap:12px;overflow:auto;max-height:86vh}
+.sheet h2{margin:0;font-size:16px;letter-spacing:.04em}
+.sheet label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted)}
+.sheet input,.sheet textarea,.sheet select{
+  width:100%;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:10px;
+  color:var(--text);padding:10px 11px;font:inherit;font-size:14px;min-height:44px;
+}
+.sheet textarea{min-height:130px;resize:vertical;line-height:1.55}
+.sheet label.check{flex-direction:row;align-items:center;gap:8px;font-size:13px}
+.sheet label.check input{width:18px;height:18px;min-height:0;flex:none}
+.sheet-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:2px}
+.grow{flex:1}
+.err{color:var(--danger);font-size:12px;margin:0;min-height:1em}
+.sheet p{margin:0;font-size:13px;line-height:1.65;color:var(--muted)}
+.sheet ol,.sheet ul{margin:0;padding-left:18px;color:var(--muted);font-size:13px;line-height:1.7}
+.sheet li b{color:var(--text)}
+dialog.sheet.wide{width:min(780px, calc(100vw - 16px))}
+.hub-body{max-height:88vh}
+.hub-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.hub-titlebox{display:flex;align-items:center;gap:8px;min-width:0}
+.hub-titlebox h2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:54vw}
+#hubSearchBox{margin-bottom:10px}
+#hubUpBox{margin-bottom:6px}
+.hub-tabs{display:flex;gap:4px;background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:4px}
+.hub-tabs button{flex:1;min-height:38px;border:0;border-radius:9px;background:transparent;color:var(--muted);font-size:13px;padding:0 6px}
+.hub-tabs button.on{background:rgba(0,234,255,.13);color:#e9ffff;box-shadow:inset 0 0 0 1px rgba(0,234,255,.35)}
+.hub-searchrow{display:flex;gap:8px;align-items:center;margin-top:8px}
+.hub-searchrow input{flex:1;min-width:0;min-height:44px;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:0 12px;font-size:14px}
+.hub-searchrow .btn{flex:none;min-height:44px}
+.hub-status{font-size:12px;color:var(--muted);min-height:1em}
+.hub-status.error{color:var(--danger)}
+.hub-note{font-size:12px;color:var(--amber);background:rgba(234,255,0,.05);border:1px solid rgba(234,255,0,.18);border-radius:10px;padding:8px 10px;line-height:1.5}
+.hub-results{display:flex;flex-direction:column;gap:8px;margin-top:6px}
+.hub-empty{padding:18px 8px;text-align:center;color:var(--dim);font-size:13px}
+.hub-user,.hub-season{
+  display:flex;gap:10px;align-items:center;padding:9px;border:1px solid var(--line);
+  border-radius:12px;background:rgba(255,255,255,.02);cursor:pointer;width:100%;
+  text-align:left;color:inherit;font:inherit;
+}
+.hub-card{
+  display:flex;gap:10px;padding:8px;border:1px solid var(--line);border-radius:12px;
+  background:rgba(255,255,255,.02);cursor:pointer;text-align:left;color:inherit;width:100%;font:inherit;
+}
+.hub-subhead{font-size:12px;color:var(--muted);letter-spacing:.05em;margin-top:4px;padding:0 2px}
+.hub-user:hover,.hub-card:hover,.hub-season:hover{border-color:rgba(0,234,255,.4)}
+.hub-avatar{width:46px;height:46px;border-radius:50%;object-fit:cover;background:#111c2c;flex:none}
+.hub-user-main{min-width:0;flex:1}
+.hub-user-name{font-size:14px;font-weight:600;line-height:1.3;word-break:break-word}
+.hub-user-meta{font-size:11.5px;color:var(--dim);margin-top:2px;font-family:var(--mono)}
+.hub-user-sign{font-size:11.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hub-go{flex:none;font-size:12px;color:var(--cyan);border:1px solid rgba(0,234,255,.3);border-radius:99px;padding:5px 9px}
+.hub-card .hub-cover,.hub-season .hub-cover{width:132px;aspect-ratio:16/9;flex:none;border-radius:8px;object-fit:cover;background:#0d1828}
+.hub-video-main{min-width:0;flex:1;display:flex;flex-direction:column;gap:3px}
+.hub-video-title{font-size:13.5px;line-height:1.4;color:var(--text);word-break:break-word;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hub-video-meta{font-size:11px;color:var(--dim);font-family:var(--mono);line-height:1.45}
+.hub-video-author{font-size:11.5px;color:var(--muted)}
+.hub-season-desc{font-size:11.5px;color:var(--dim);line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hub-badge{display:inline-block;border:1px solid rgba(0,234,255,.2);border-radius:6px;padding:1px 5px;color:var(--cyan);font-size:10.5px;font-family:var(--mono);margin-right:5px}
+.hub-more{display:flex;justify-content:center;padding:4px 0 2px}
+.hub-userhead{display:flex;gap:10px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.02)}
+.hub-quick{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.hub-quick .qrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.hub-quick .qlabel{font-size:11.5px;color:var(--dim);flex:none;width:46px}
+.hub-quick .qchip{appearance:none;border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--text);border-radius:99px;padding:4px 10px;font-size:12px;max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.hub-quick .qchip:hover{border-color:rgba(0,234,255,.45);color:#e9ffff}
+.hub-quick .qclear{color:var(--dim)}
+.hub-follow{flex:none;font-size:12px;color:var(--amber);border:1px solid rgba(234,255,0,.35);border-radius:99px;padding:5px 9px;cursor:pointer}
+.hub-follow.on{color:var(--dim);border-color:var(--line)}
+.menu-list{display:flex;flex-direction:column;gap:8px}
+.menu-list .btn{justify-content:flex-start;font-weight:500;min-height:48px}
+.menu-list .btn.danger{color:#ffd6de}
+#toast{
+  position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));z-index:100;
+  transform:translate(-50%,14px);background:rgba(4,10,18,.96);color:var(--text);
+  border:1px solid rgba(0,234,255,.35);padding:10px 14px;border-radius:999px;font-size:13px;
+  opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;max-width:86vw;text-align:center;
+}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+@media (max-width:380px){
+  .brand small{display:none}
+  .nowbody{grid-template-columns:80px 1fr;gap:10px}
+  .compass{width:80px;height:80px}
+  .navbtns .btn{font-size:12px;padding:0 4px}
+}
+@media (max-width:430px){
+  .brand>div{display:none}
+  #guideSel{width:clamp(72px,30vw,160px)}
+  .hub-card .hub-cover,.hub-season .hub-cover{width:104px}
+}
+@media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="mark">◈</span>
+    <div><b>跟跑助手</b><small>GUIDE RUN</small></div>
+  </div>
+  <div class="top-actions">
+    <select id="guideSel" aria-label="选择攻略"></select>
+    <button id="btnHub" class="chip hubbtn" title="从 B 站发现 UP 主视频" aria-label="从 B 站发现 UP 主视频">发现</button>
+    <button id="btnNew" class="icon" title="新建攻略" aria-label="新建攻略">＋</button>
+    <button id="btnMenu" class="icon" title="更多" aria-label="更多">⋯</button>
+  </div>
+</header>
+
+<main>
+  <section class="panel stagewrap" id="stageWrap" data-mode="none">
+    <div class="stage empty" id="stage">
+      <video id="vid" playsinline controls preload="metadata"></video>
+      <div class="pipnote" id="stageInPip" hidden>视频在小窗中播放</div>
+      <iframe id="biliFrame" allowfullscreen scrolling="no" frameborder="0" allow="autoplay; fullscreen; picture-in-picture"></iframe>
+      <div class="stage-loading" id="stageLoading" hidden>正在加载视频…</div>
+      <div class="empty" id="stageEmpty">
+        <div class="emptyIcon">▷</div>
+        <p>从 B 站发现 UP 主攻略，或选一个本地视频。</p>
+        <div class="row">
+          <button id="btnHubEmpty" class="btn primary">从 B 站发现</button>
+          <button id="btnPickVideo" class="btn">选择本地视频</button>
+          <button id="btnBili" class="btn">填 B 站链接</button>
+        </div>
+      </div>
+    </div>
+    <div class="videobar">
+      <div id="vbLocal">
+        <button id="btnBack" class="mini" title="后退 5 秒">−5s</button>
+        <button id="btnPlay" class="mini" title="播放/暂停">▶</button>
+        <button id="btnFwd" class="mini" title="前进 5 秒">+5s</button>
+        <span class="vtime" id="vTime">00:00</span>
+        <button id="btnSpeed" class="mini" title="播放速度">1×</button>
+        <button id="btnPip" class="mini">画中画</button>
+        <label class="chip"><input type="checkbox" id="autoPause">跟随暂停</label>
+        <label class="chip" title="用本机屏幕采集 + 本地 OCR 识别收集完成，只在本机分析"><input type="checkbox" id="watchDetect">自动续播</label>
+        <label class="chip" title="视频播完后自动切到下一个分P/下一集"><input type="checkbox" id="autoNext" checked>自动连播</label>
+        <button id="btnAlt" class="mini">改用B站</button>
+      </div>
+      <div id="vbBili">
+        <a id="biliAppLink" class="chip" target="_blank" rel="noopener">B站 App</a>
+        <a id="biliWebLink" class="chip" target="_blank" rel="noopener">网页</a>
+        <button id="btnCopyBili" class="chip">复制链接</button>
+        <button id="btnSwapPlayer" class="chip">B站播放器</button>
+        <button id="btnPickVideo2" class="chip">本地视频</button>
+      </div>
+      <div id="vbNone">
+        <button id="btnPickVideo3" class="chip">选择本地视频</button>
+        <button id="btnBili2" class="chip">填 B 站链接</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel pickerbar" id="pickerBar" hidden>
+    <div class="picker-row" id="pickerSeasonRow" hidden>
+      <span class="picker-label" id="seasonLabel">合集</span>
+      <select id="seasonSel" aria-label="选择合集视频"></select>
+    </div>
+    <div class="picker-row" id="pickerPageRow" hidden>
+      <span class="picker-label">分P</span>
+      <select id="pageSel" aria-label="选择分P"></select>
+    </div>
+  </section>
+
+  <section class="panel watchbar" id="watchBar" hidden>
+    <div class="watch-main">
+      <b id="watchTitle">视频已暂停在收集点</b>
+      <span id="watchDetail">完成收集后自动继续；也可以手动点继续。</span>
+    </div>
+    <div class="row">
+      <button id="btnWatchContinue" class="btn primary">已收集，继续</button>
+      <button id="btnWatchCfg" class="mini">检测设置</button>
+    </div>
+  </section>
+
+  <section class="panel now" id="nowCard">
+    <div class="nowhead">
+      <div class="nowlabel">当前步骤 <b id="nowIdx">–</b> <span id="nowTotal"></span></div>
+      <div class="now-right">
+        <span id="doneCount"></span>
+        <button id="btnFloat" class="mini" title="置顶小窗（压在游戏上，桌面 Chrome/Edge）" hidden>小窗</button>
+        <button id="btnCompact" class="mini">紧凑</button>
+      </div>
+    </div>
+    <h1 id="nowTitle">先新建一条攻略</h1>
+    <p id="nowNote" class="note"></p>
+    <div class="nowbody">
+      <div class="compass" id="compass"></div>
+      <div class="nowmeta">
+        <div class="timepill" id="nowTime">—</div>
+        <div class="dirtext" id="dirText">方向：—</div>
+        <a id="nowBiliLink" class="chip" target="_blank" rel="noopener" hidden>在 B 站看这一步</a>
+      </div>
+    </div>
+    <div class="navbtns">
+      <button id="btnPrev" class="btn">◀ 上一步</button>
+      <button id="btnDone" class="btn primary">✓ 完成</button>
+      <button id="btnNext" class="btn">下一步 ▶</button>
+    </div>
+  </section>
+
+  <section class="panel steps" id="stepsPanel">
+    <div class="sechead">
+      <div><b>步骤</b><small id="stepCount"></small></div>
+      <div class="row">
+        <button id="btnAutoNodes" class="mini">自动节点</button>
+        <button id="btnImportSteps" class="mini">导入文本</button>
+        <button id="btnAddStep" class="mini">＋ 步骤</button>
+      </div>
+    </div>
+    <div class="steplist" id="stepList"></div>
+    <p class="hint" id="stepHint">点步骤可跳到对应时间；点 ✎ 可改时间、标题、备注和方向。从“发现”载入的视频会自动生成宝箱节点。</p>
+  </section>
+</main>
+
+<button id="btnExitCompact" class="btn">展开</button>
+<button id="btnFloatCompact" hidden>小窗</button>
+
+<input type="file" id="videoFile" accept="video/*" hidden>
+<input type="file" id="jsonFile" accept=".json,application/json" hidden>
+
+<dialog id="dlgGuide" class="sheet">
+  <div class="sheet-body">
+    <h2>新建攻略</h2>
+    <p>想直接搜 UP 主、选集/合集并自动抓宝箱节点，请用顶部「发现」。这里适合手动建攻略或填本地步骤。</p>
+    <label>攻略名称
+      <input id="ngName" maxlength="80" placeholder="比如：稻妻宝箱路线">
+    </label>
+    <label>B 站视频链接（可选）
+      <input id="ngBili" inputmode="url" placeholder="https://www.bilibili.com/video/BV…">
+    </label>
+    <label>步骤文本（可选，之后也能导入）
+      <textarea id="ngSteps" placeholder="00:35 第一个宝箱 | 在传送点右下&#10;01:10 往东北方向走&#10;02:05 左转，爬上去"></textarea>
+    </label>
+    <p class="err" id="ngErr"></p>
+    <div class="sheet-actions">
+      <button id="ngOk" class="btn primary">创建</button>
+      <span class="grow"></span>
+      <button id="ngCancel" class="btn">取消</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dlgBili" class="sheet">
+  <div class="sheet-body">
+    <h2>B 站视频</h2>
+    <label>视频链接或 BV 号
+      <input id="biliInput" inputmode="url" placeholder="https://www.bilibili.com/video/BV…">
+    </label>
+    <p>支持 BV 号、av 号、带 <code>?p=2</code> 的分 P 链接。b23.tv 短链请先点开，复制完整地址。</p>
+    <p class="err" id="biliErr"></p>
+    <div class="sheet-actions">
+      <button id="biliOk" class="btn primary">保存</button>
+      <span class="grow"></span>
+      <button id="biliCancel" class="btn">取消</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dlgStep" class="sheet">
+  <div class="sheet-body">
+    <h2 id="stepDlgTitle">编辑步骤</h2>
+    <label>时间（mm:ss，可空）
+      <input id="stTime" inputmode="numeric" placeholder="00:35">
+    </label>
+    <label>标题
+      <input id="stTitle" maxlength="160" placeholder="比如：开第一个宝箱">
+    </label>
+    <label>备注 / 路线提示
+      <textarea id="stNote" maxlength="2000" placeholder="写点容易忘的细节；方向词会自动点亮指南针"></textarea>
+    </label>
+    <label>方向提示
+      <select id="stDir">
+        <option value="auto">自动识别文字</option>
+        <option value="none">不提示</option>
+        <option value="北">北</option>
+        <option value="东北">东北</option>
+        <option value="东">东</option>
+        <option value="东南">东南</option>
+        <option value="南">南</option>
+        <option value="西南">西南</option>
+        <option value="西">西</option>
+        <option value="西北">西北</option>
+        <option value="left">左转</option>
+        <option value="right">右转</option>
+        <option value="straight">直行</option>
+      </select>
+    </label>
+    <p class="err" id="stErr"></p>
+    <div class="sheet-actions">
+      <button id="stDelete" class="btn danger">删除</button>
+      <span class="grow"></span>
+      <button id="stCancel" class="btn">取消</button>
+      <button id="stSave" class="btn primary">保存</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dlgImport" class="sheet">
+  <div class="sheet-body">
+    <h2>导入步骤文本</h2>
+    <p>每行一条：<code>00:35 标题 | 备注</code>。没有时间的行也能导入。</p>
+    <textarea id="impText" placeholder="00:35 第一个宝箱 | 在传送点右下&#10;01:10 往东北方向走&#10;02:05 左转，爬上去"></textarea>
+    <label class="check"><input type="checkbox" id="impReplace">替换现有步骤（不勾选则追加）</label>
+    <p class="err" id="impErr"></p>
+    <div class="sheet-actions">
+      <button id="impOk" class="btn primary">导入</button>
+      <span class="grow"></span>
+      <button id="impCancel" class="btn">取消</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dlgMenu" class="sheet">
+  <div class="sheet-body">
+    <h2>攻略菜单</h2>
+    <div class="menu-list">
+      <button id="btnHubMenu" class="btn">从 B 站发现</button>
+      <button id="btnMenuNew" class="btn">手动新建攻略</button>
+      <button id="btnAddBili" class="btn">设置 B 站视频</button>
+      <button id="btnRegenNodes" class="btn">重新抓取宝箱节点</button>
+      <button id="btnWatchSettings" class="btn">自动续播（识屏）设置</button>
+      <button id="btnMenuCompact" class="btn">紧凑模式</button>
+      <button id="btnMenuFloat" class="btn" hidden>小窗（置顶视频攻略）</button>
+      <button id="btnWake" class="btn">屏幕常亮：关</button>
+      <button id="btnExport" class="btn">导出攻略 JSON</button>
+      <button id="btnImport" class="btn">导入攻略 JSON</button>
+      <button id="btnHelp" class="btn">使用说明</button>
+      <button id="btnDeleteGuide" class="btn danger">删除当前攻略</button>
+      <button id="menuClose" class="btn">关闭</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dlgHub" class="sheet wide">
+  <div class="sheet-body hub-body">
+    <div class="hub-head">
+      <div class="hub-titlebox">
+        <button id="hubBack" class="mini" hidden>← 返回</button>
+        <h2 id="hubTitle">B 站发现</h2>
+      </div>
+      <div class="row">
+        <button id="hubManualNew" class="mini">手动新建</button>
+        <button id="hubClose" class="mini">关闭</button>
+      </div>
+    </div>
+    <div id="hubSearchBox">
+      <div class="hub-tabs" id="hubTabs">
+        <button type="button" data-tab="user" class="on">找 UP 主</button>
+        <button type="button" data-tab="video">搜攻略视频</button>
+      </div>
+      <div class="hub-searchrow">
+        <input id="hubQuery" maxlength="60" placeholder="输入 UP 主名字，比如：python懒人智能">
+        <button id="hubSearch" class="btn primary">搜索</button>
+      </div>
+      <div class="hub-quick" id="hubQuick"></div>
+    </div>
+    <div id="hubUpBox" hidden>
+      <div class="hub-tabs" id="hubUpTabs">
+        <button type="button" data-uptab="videos" class="on">投稿视频</button>
+        <button type="button" data-uptab="seasons">合集 / 列表</button>
+      </div>
+    </div>
+    <div class="hub-userhead" id="hubUserHead" hidden></div>
+    <div class="hub-status" id="hubStatus"></div>
+    <div class="hub-note" id="hubNote" hidden></div>
+    <div class="hub-results" id="hubResults"></div>
+    <div class="hub-more" id="hubMoreWrap" hidden><button id="hubMore" class="btn">加载更多</button></div>
+    <p class="hint">内容来自 B 站公开接口。视频在应用内播放；宝箱节点优先来自简介时间轴，其次弹幕和字幕自动识别。</p>
+  </div>
+</dialog>
+
+<dialog id="dlgWatch" class="sheet">
+  <div class="sheet-body">
+    <h2>自动续播（游戏检测）</h2>
+    <p>开启后，视频停在某个收集节点时，会用本机屏幕采集并做本地 OCR（电脑版直接读取屏幕）。识别到下面任意一个完成提示后，自动继续播放并把当前步骤打勾。截图只在本机分析，不保存、不上传，也不会自动点击游戏。</p>
+    <label class="check"><input type="checkbox" id="watchEnable"> 开启自动续播</label>
+    <label>完成收集时会出现的文字（每行一个，也可用逗号分隔）
+      <textarea id="watchKeywords" rows="7" spellcheck="false"></textarea>
+    </label>
+    <p class="hint" id="watchAvail"></p>
+    <p class="err" id="watchErr"></p>
+    <div class="sheet-actions">
+      <button id="watchSave" class="btn primary">保存</button>
+      <span class="grow"></span>
+      <button id="watchCancel" class="btn">取消</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dlgHelp" class="sheet">
+  <div class="sheet-body">
+    <h2>怎么用</h2>
+    <ol>
+      <li><b>找攻略：</b>点右上角「发现」，搜 UP 主或关键词，选视频/合集/列表；视频在应用内播放，不用再从外面导入。</li>
+      <li><b>自动宝箱节点：</b>载入视频后自动从简介时间轴、弹幕（以及可用的字幕）提取宝箱节点；也能点“步骤”区的“自动节点”重新抓取。</li>
+      <li><b>跟随暂停：</b>勾上后，视频到下一个节点会自动暂停并高亮对应步骤。点步骤可跳时间，点“完成”打勾，进度自动保存。</li>
+      <li><b>自动续播：</b>在视频条勾「自动续播」后，暂停在收集节点时会用本机屏幕采集 + 本地 OCR 找游戏里的完成提示（默认如“获得 / 原石 / 摩拉 / 奖励”）。识别到就自动继续并打勾当前步骤；没开或识别不到时点“已收集，继续”。关键词可以在菜单“自动续播设置”里改。只适用于游戏也在本机、截屏能看到游戏画面的情况；游戏在手机上时识别不到。</li>
+      <li><b>合集 / 分P：</b>视频下方会出现合集/分P 的选择条；用同一套节点和暂停规则。</li>
+      <li><b>边玩边看（小窗）：</b>电脑版用 Chrome/Edge 打开本页；游戏设为窗口化/无边框后，点当前步骤卡片右上角“小窗”把攻略视频和当前步骤放进置顶小窗，压在游戏上。小窗里也可以点橙色“智能跟播”开关。也可以用“画中画”只把视频置顶。</li>
+      <li><b>方向提示：</b>步骤里写“往东北”“左转”“直行”等，指南针会自动点亮；也可以在步骤编辑里手动指定。</li>
+      <li><b>手动链接：</b>手动粘贴 B 站链接建的攻略默认用 B 站播放器；点“自动节点”会抓取 cid 并升级为内部播放（内部流不可用时自动退回 B 站播放器）。</li>
+    </ol>
+    <p>说明：不自动点击游戏。不开自动续播时本页不读取游戏画面；开启后只在节点暂停等待时用本机屏幕采集做本地 OCR，停止后不再读。自动续播需要本机屏幕采集权限和 tesseract；游戏在手机上时读不到画面。自动续播靠屏幕上的文字提示识别，没有可识别的完成文字就检测不到，此时手动继续。宝箱节点是按简介/弹幕/字幕文本自动识别的，可能漏掉或有多余，可以手动改。B 站发现与内部播放需要本地服务在运行并联网（电脑版由 run.bat / start.sh 启动）；关闭服务后仍可离线打开已安装的页面并使用本地视频和已有步骤。</p>
+    <div class="sheet-actions">
+      <span class="grow"></span>
+      <button id="helpClose" class="btn">知道了</button>
+    </div>
+  </div>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+'use strict';
+
+/* ---------- 小工具 ---------- */
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const vidEl = document.getElementById('vid');
+const LS_KEY = 'guiderun.v1';
+const DIR_BEARING = { '北': 0, '东北': 45, '东': 90, '东南': 135, '南': 180, '西南': 225, '西': 270, '西北': 315 };
+const DIR_LABEL = { left: '左转', right: '右转', straight: '直行' };
+const VALID_DIRS = ['auto', 'none', '北', '东北', '东', '东南', '南', '西南', '西', '西北', 'left', 'right', 'straight'];
+const SPEEDS = [1, 1.25, 1.5, 2, 0.75];
+const WATCH_DEFAULT_KEYWORDS = [
+  '获得', '已获得', '原石', '摩拉', '冒险阅历', '大英雄的经验', '精锻用魔矿',
+  '星琼', '信用点', '星声', '贝币', '钻石', '奖励', '收集完成', '已收集', '完成收集'
+];
+
+let uidSeq = 0;
+function uid() {
+  return Date.now().toString(36) + (uidSeq++).toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
+function fmtTime(t) {
+  if (t == null || !isFinite(t)) return '--:--';
+  t = Math.max(0, Math.floor(t));
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const s = t % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+function parseTime(v) {
+  if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? Math.floor(v) : undefined;
+  if (v == null) return null;
+  const s = String(v).trim();
+  if (!s) return null;
+  const m = s.match(/^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$/);
+  if (!m) return undefined;
+  const h = m[1] ? parseInt(m[1], 10) : 0;
+  const mi = parseInt(m[2], 10);
+  const se = parseInt(m[3], 10);
+  if (mi > 59 || se > 59) return undefined;
+  return h * 3600 + mi * 60 + se;
+}
+
+function validDir(v) {
+  return VALID_DIRS.includes(v) ? v : 'auto';
+}
+
+function parseSteps(text) {
+  const out = [];
+  const lines = String(text || '').replace(/\r/g, '').split('\n');
+  for (const raw of lines) {
+    let line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    let t = null;
+    let rest = line;
+    const m = line.match(/^\[?\s*((?:\d{1,2}:)?\d{1,2}:\d{2})\s*\]?\s*(?:[-—–:：|]\s*)?(.*)$/);
+    if (m) {
+      const tt = parseTime(m[1]);
+      if (tt !== undefined) {
+        t = tt;
+        rest = (m[2] || '').trim();
+      }
+    }
+    if (!rest) continue;
+    let title = rest;
+    let note = '';
+    const parts = rest.split(/\s*[|｜]\s*/);
+    if (parts.length > 1) {
+      title = parts[0].trim();
+      note = parts.slice(1).join(' | ').trim();
+    }
+    if (!title && !note) continue;
+    out.push({ id: uid(), t, title: title || '(未命名步骤)', note, dir: 'auto', done: false });
+  }
+  return out;
+}
+
+function sortSteps(steps) {
+  const timed = steps.filter((s) => s.t != null).sort((a, b) => a.t - b.t);
+  const untimed = steps.filter((s) => s.t == null);
+  return timed.concat(untimed);
+}
+
+function parseBili(input) {
+  const s = String(input || '').trim();
+  if (!s) return { error: '请填写链接或 BV 号' };
+  if (/b23\.tv/i.test(s)) return { error: '短链接无法在本地解析，请点开后复制完整地址' };
+  const bv = s.match(/BV[0-9A-Za-z]{10}/);
+  const av = s.match(/av(\d+)/i);
+  if (!bv && !av) return { error: '没识别到 BV 号或 av 号' };
+  let page = 1;
+  const pm = s.match(/[?&]p=(\d+)/);
+  if (pm) page = Math.max(1, parseInt(pm[1], 10) || 1);
+  return { bvid: bv ? bv[0] : '', aid: av ? av[1] : '', page };
+}
+
+function detectDir(step) {
+  const d = validDir(step.dir);
+  if (d === 'none') return null;
+  if (DIR_LABEL[d]) return { type: 'rel', rel: d, label: DIR_LABEL[d] };
+  if (Object.prototype.hasOwnProperty.call(DIR_BEARING, d)) {
+    return { type: 'abs', bearing: DIR_BEARING[d], label: d };
+  }
+  const text = `${step.title || ''} ${step.note || ''}`;
+  if (/左转|向左|往左|朝左|左拐|左边|左侧/.test(text)) return { type: 'rel', rel: 'left', label: '左转' };
+  if (/右转|向右|往右|朝右|右拐|右边|右侧/.test(text)) return { type: 'rel', rel: 'right', label: '右转' };
+  if (/直行|往前走|向前走|一直往前走|一直走|前方|前边/.test(text)) return { type: 'rel', rel: 'straight', label: '直行' };
+  const comp = text.match(/东北|东南|西北|西南/);
+  if (comp) return { type: 'abs', bearing: DIR_BEARING[comp[0]], label: comp[0] };
+  const single = text.match(/(?:往|向|朝|到|去|靠|转向|面朝|面向)\s*(东|南|西|北)/) ||
+                 text.match(/(东|南|西|北)(?:边|面|方|侧)/);
+  if (single) return { type: 'abs', bearing: DIR_BEARING[single[1]], label: single[1] };
+  return null;
+}
+
+function labelText(txt, x, y, size = 11, fill = 'rgba(200,220,240,.55)') {
+  return `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="middle" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="${size}" fill="${fill}">${txt}</text>`;
+}
+
+function compassSVG(info) {
+  const ring = `<circle cx="100" cy="100" r="88" fill="none" stroke="rgba(0,234,255,.2)" stroke-width="2"/>`;
+  if (!info) {
+    return `<svg viewBox="0 0 200 200" role="img" aria-label="暂无方向提示">${ring}<circle cx="100" cy="100" r="58" fill="none" stroke="rgba(0,234,255,.08)" stroke-width="1"/>${labelText('—', 100, 100, 24, 'rgba(200,220,240,.35)')}</svg>`;
+  }
+  if (info.type === 'abs') {
+    const rad = ((info.bearing - 90) * Math.PI) / 180;
+    const px = 100 + 88 * Math.cos(rad);
+    const py = 100 + 88 * Math.sin(rad);
+    const c = 2 * Math.PI * 88;
+    const len = (c * 55) / 360;
+    const rot = info.bearing - 90 - 27.5;
+    let ticks = '';
+    for (let i = 0; i < 12; i++) {
+      ticks += `<line x1="100" y1="18" x2="100" y2="26" stroke="rgba(0,234,255,.16)" stroke-width="1.5" transform="rotate(${i * 30} 100 100)"/>`;
+    }
+    return `<svg viewBox="0 0 200 200" role="img" aria-label="方向${info.label}">${ring}${ticks}
+      ${labelText('N', 100, 42)}${labelText('E', 158, 100)}${labelText('S', 100, 158)}${labelText('W', 42, 100)}
+      <circle cx="100" cy="100" r="88" fill="none" stroke="#00eaff" stroke-width="10" stroke-linecap="round" stroke-dasharray="${len.toFixed(1)} ${(c - len).toFixed(1)}" transform="rotate(${rot.toFixed(1)} 100 100)" style="filter:drop-shadow(0 0 7px rgba(0,234,255,.55))"/>
+      <circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="7" fill="#eaff00" style="filter:drop-shadow(0 0 6px rgba(234,255,0,.8))"/>
+    </svg>`;
+  }
+  const rot = info.rel === 'left' ? -90 : info.rel === 'right' ? 90 : 0;
+  return `<svg viewBox="0 0 200 200" role="img" aria-label="方向${info.label}">${ring}${labelText(info.label, 100, 172, 20, '#eaff00')}
+    <g transform="rotate(${rot} 100 100)"><path d="M100 30 L128 116 L100 100 L72 116 Z" fill="#00eaff" style="filter:drop-shadow(0 0 7px rgba(0,234,255,.55))"/></g>
+  </svg>`;
+}
+
+/* ---------- 状态 ---------- */
+let S = loadState();
+const localVideos = new Map();
+let currentVideoSrc = '';
+let pendingSeek = null;
+let nextBoundary = null;
+let wakeSentinel = null;
+let docPip = null;
+let smartBusy = false;
+let speedIdx = 0;
+let editingStepIdx = -1;
+let toastTimer = 0;
+const streamFailed = new Set();
+let navBusy = false;
+let watchSession = '';
+let watchPoll = 0;
+let watchStepId = '';
+let watchGuideId = '';
+const hub = {
+  view: 'search',
+  tab: 'user',
+  query: '',
+  search: { loading: false, items: [], page: 0, totalPages: 0, total: 0, error: '' },
+  user: null,
+  upTab: 'videos',
+  videos: { loading: false, items: [], page: 0, totalPages: 0, total: 0, loaded: false, fallback: false, message: '', error: '' },
+  seasons: { loading: false, seasons: [], series: [], page: 0, totalPages: 0, loaded: false, error: '' },
+  collection: null,
+  loadingVideo: false,
+};
+
+function defaultUi() {
+  return { autoPause: true, autoNext: true, compact: false, wake: false, watch: false, watchKeywords: WATCH_DEFAULT_KEYWORDS.slice() };
+}
+
+function normalizeWatchKeywords(raw) {
+  const list = Array.isArray(raw)
+    ? raw
+    : (typeof raw === 'string' ? raw.split(/[\n,，、;；]+/) : []);
+  const out = [];
+  for (const item of list) {
+    const s = String(item == null ? '' : item).replace(/\s+/g, '').slice(0, 30);
+    if (s && !out.includes(s)) out.push(s);
+    if (out.length >= 40) break;
+  }
+  return out;
+}
+
+function cleanWatchKeywords(raw) {
+  const kws = normalizeWatchKeywords(raw);
+  return kws.length ? kws : WATCH_DEFAULT_KEYWORDS.slice();
+}
+
+function tutorialGuide() {
+  const steps = [
+    { t: null, title: '把攻略变成步骤', note: '点右上角 ＋ 新建攻略，把 B 站链接和简介里的时间轴一起贴进来；也可以用“导入文本”。' },
+    { t: null, title: '时间戳格式', note: '每行开头写 00:35 或 1:02:10，后面跟标题，用 | 分隔备注。例：00:35 第一个宝箱 | 在传送点右下。' },
+    { t: null, title: '方向提示', note: '步骤里写“往东北”“左转”“直行”，下面的指南针会自动点亮；也可以点步骤右侧的铅笔手动选择。' },
+    { t: null, title: '边玩边看', note: '把游戏设为窗口化/无边框，点步骤卡片右上角“小窗”就能把攻略视频和步骤压在游戏上；小窗里有“智能跟播”开关。' },
+    { t: null, title: '完成步骤', note: '点“完成”打勾，进度会自动保存；点步骤可以跳到对应时间。' },
+    { t: null, title: '说明', note: '只有开启「自动续播」时才会用本机屏幕采集做本地 OCR；不开启就不读游戏画面，也不会自动点击游戏。这里嵌入的是妈宝的 B 站视频做演示，可在菜单里删除这条示例攻略。' }
+  ].map((s) => ({ id: uid(), t: s.t, title: s.title, note: s.note, dir: 'auto', done: false }));
+  return { id: uid(), name: '使用说明（示例）', bvid: 'BV1SAnm6MEXf', aid: '', page: 1, steps, current: 0, createdAt: Date.now() };
+}
+
+function seedState() {
+  const g = tutorialGuide();
+  return { v: 1, guides: [g], activeId: g.id, ui: defaultUi(), hub: { searchHistory: [], followed: [] } };
+}
+
+function cleanPages(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 100).map((p) => ({
+    page: Math.max(1, parseInt(p && p.page, 10) || 1),
+    cid: Number(p && p.cid) || 0,
+    part: String((p && p.part) || '').slice(0, 120),
+    duration: Number.isFinite(p && p.duration) ? Math.max(0, p.duration) : 0
+  })).filter((p) => p.cid);
+}
+
+function cleanSeason(s) {
+  if (!s || typeof s !== 'object' || !Array.isArray(s.episodes)) return null;
+  const episodes = s.episodes.slice(0, 500).map((e) => ({
+    bvid: String((e && e.bvid) || ''),
+    aid: e && e.aid != null && /^\d+$/.test(String(e.aid)) ? String(e.aid) : '',
+    cid: Number(e && e.cid) || 0,
+    page: Math.max(1, parseInt(e && e.page, 10) || 1),
+    title: String((e && e.title) || '').slice(0, 200),
+    duration: Number.isFinite(e && e.duration) ? Math.max(0, e.duration) : 0,
+    cover: String((e && e.cover) || ''),
+    pubdate: Number(e && e.pubdate) || 0
+  })).filter((e) => e.bvid);
+  if (!episodes.length) return null;
+  return { id: s.id || '', title: String(s.title || '').slice(0, 200), total: episodes.length, episodes };
+}
+
+function normalizeState(x) {
+  const guides = (Array.isArray(x.guides) ? x.guides : []).filter((g) => g && typeof g === 'object').map((g) => {
+    const steps = (Array.isArray(g.steps) ? g.steps : []).filter((s) => s && typeof s === 'object').map((s) => {
+      let t = null;
+      if (typeof s.t === 'number' && Number.isFinite(s.t) && s.t >= 0) t = Math.floor(s.t);
+      else if (typeof s.t === 'string') {
+        const p = parseTime(s.t);
+        if (p !== undefined && p != null) t = p;
+      }
+      return {
+        id: String(s.id || uid()),
+        t,
+        title: String(s.title == null ? '' : s.title),
+        note: String(s.note == null ? '' : s.note),
+        dir: validDir(s.dir),
+        done: !!s.done
+      };
+    }).filter((s) => s.title || s.note);
+    if (g.name === '使用说明（示例）') {
+      const last = steps[steps.length - 1];
+      if (last && last.note && last.note.indexOf('本页不读取游戏画面、不自动点击游戏。') === 0) {
+        last.note = last.note.replace('本页不读取游戏画面、不自动点击游戏。',
+          '只有开启「自动续播」时才会用本机屏幕采集做本地 OCR；不开启就不读游戏画面，也不会自动点击游戏。');
+      }
+    }
+    const current = Math.max(0, Math.min(parseInt(g.current, 10) || 0, Math.max(0, steps.length - 1)));
+    let bvid = typeof g.bvid === 'string' ? g.bvid : '';
+    if (bvid && !/^BV[0-9A-Za-z]{10}$/.test(bvid)) {
+      const m = bvid.match(/BV[0-9A-Za-z]{10}/);
+      bvid = m ? m[0] : '';
+    }
+    const aid = g.aid != null && /^\d+$/.test(String(g.aid)) ? String(g.aid) : '';
+    const cid = Number(g.cid) || 0;
+    return {
+      id: String(g.id || uid()),
+      name: String(g.name || '未命名攻略').slice(0, 80),
+      bvid,
+      aid,
+      cid,
+      stream: !!(g.stream && cid),
+      pages: cleanPages(g.pages),
+      season: cleanSeason(g.season),
+      page: Math.max(1, parseInt(g.page, 10) || 1),
+      videoTitle: String(g.videoTitle || '').slice(0, 200),
+      owner: String(g.owner || '').slice(0, 80),
+      cover: String(g.cover || ''),
+      playTime: Number.isFinite(g.playTime) ? Math.max(0, g.playTime) : 0,
+      steps,
+      current,
+      createdAt: Number(g.createdAt) || Date.now(),
+      lastActive: Number(g.lastActive) || Number(g.createdAt) || 0
+    };
+  });
+  const activeId = guides.some((g) => g.id === x.activeId) ? x.activeId : (guides[0] ? guides[0].id : null);
+  const ui = { ...defaultUi(), ...(x.ui || {}) };
+  ui.watch = !!ui.watch;
+  ui.watchKeywords = cleanWatchKeywords(ui.watchKeywords);
+  const xh = (x.hub && typeof x.hub === 'object') ? x.hub : {};
+  const searchHistory = (Array.isArray(xh.searchHistory) ? xh.searchHistory : [])
+    .filter((h) => h && String(h.q || '').trim())
+    .map((h) => ({ q: String(h.q).slice(0, 60), tab: h.tab === 'user' ? 'user' : 'video', at: Number(h.at) || 0 }))
+    .slice(0, 20);
+  const followed = (Array.isArray(xh.followed) ? xh.followed : [])
+    .filter((u) => u && u.mid != null && String(u.mid))
+    .map((u) => ({
+      mid: String(u.mid), name: String(u.name || ''), face: String(u.face || ''),
+      fans: Number(u.fans) || 0, videos: Number(u.videos) || 0, sign: String(u.sign || ''),
+      at: Number(u.at) || 0
+    }))
+    .slice(0, 100);
+  return { v: 1, guides, activeId, ui, hub: { searchHistory, followed } };
+}
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    if (raw) {
+      const x = JSON.parse(raw);
+      if (x && Array.isArray(x.guides)) return normalizeState(x);
+    }
+  } catch (e) { /* ignore */ }
+  return seedState();
+}
+
+function save() {
+  try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) { /* ignore */ }
+}
+
+function activeGuide() {
+  return S.guides.find((g) => g.id === S.activeId) || null;
+}
+
+function mediaMode(g) {
+  if (!g) return 'none';
+  if (localVideos.has(g.id)) return 'local';
+  if (g.stream && g.cid && !streamFailed.has(g.id) && (g.bvid || g.aid)) return 'stream';
+  if (g.bvid || g.aid) return 'bili';
+  return 'none';
+}
+function isNativeMode(mode) { return mode === 'local' || mode === 'stream'; }
+function streamSrc(g) {
+  return '/api/play?bvid=' + encodeURIComponent(g.bvid || '') + '&cid=' + encodeURIComponent(g.cid || '');
+}
+
+function biliEmbed(g) {
+  const q = `isOutside=true&p=${g.page || 1}&autoplay=0&high_quality=1&danmaku=0`;
+  return g.bvid
+    ? `https://player.bilibili.com/player.html?${q}&bvid=${encodeURIComponent(g.bvid)}`
+    : `https://player.bilibili.com/player.html?${q}&aid=${encodeURIComponent(g.aid)}`;
+}
+function biliWeb(g, t) {
+  const id = g.bvid || ('av' + g.aid);
+  let u = `https://www.bilibili.com/video/${id}?p=${g.page || 1}`;
+  if (typeof t === 'number') u += `&t=${Math.max(0, Math.floor(t))}`;
+  return u;
+}
+function biliApp(g) {
+  return 'bilibili://video/' + (g.bvid || ('av' + g.aid));
+}
+
+/* ---------- 渲染 ---------- */
+function renderHeader() {
+  const sel = $('#guideSel');
+  sel.innerHTML = '';
+  if (!S.guides.length) {
+    const o = document.createElement('option');
+    o.textContent = '暂无攻略';
+    o.disabled = true;
+    o.selected = true;
+    sel.appendChild(o);
+    sel.disabled = true;
+  } else {
+    sel.disabled = false;
+    for (const g of S.guides) {
+      const o = document.createElement('option');
+      o.value = g.id;
+      o.textContent = g.name || '未命名攻略';
+      sel.appendChild(o);
+    }
+    if (!S.guides.some((g) => g.id === S.activeId)) S.activeId = S.guides[0].id;
+    sel.value = S.activeId;
+  }
+  $('#btnCompact').textContent = S.ui.compact ? '展开' : '紧凑';
+}
+
+function renderNow() {
+  const g = activeGuide();
+  const idxEl = $('#nowIdx');
+  const totalEl = $('#nowTotal');
+  const doneEl = $('#doneCount');
+  const titleEl = $('#nowTitle');
+  const noteEl = $('#nowNote');
+  const timeEl = $('#nowTime');
+  const dirEl = $('#dirText');
+  const compassEl = $('#compass');
+  const biliLink = $('#nowBiliLink');
+  const btnPrev = $('#btnPrev');
+  const btnDone = $('#btnDone');
+  const btnNext = $('#btnNext');
+
+  if (!g) {
+    idxEl.textContent = '–'; totalEl.textContent = ''; doneEl.textContent = '';
+    titleEl.textContent = '还没有攻略';
+    noteEl.textContent = '从顶部「发现」选 B 站视频，或点右上角 ＋ 手动新建。';
+    timeEl.textContent = '—';
+    dirEl.textContent = '方向：—';
+    compassEl.innerHTML = compassSVG(null);
+    biliLink.hidden = true;
+    btnPrev.disabled = true; btnDone.disabled = true; btnNext.disabled = true;
+    btnDone.textContent = '✓ 完成'; btnDone.classList.remove('donebtn');
+    updateDocPip();
+    return;
+  }
+
+  const n = g.steps.length;
+  const st = g.steps[g.current] || null;
+  idxEl.textContent = n ? String(g.current + 1) : '–';
+  totalEl.textContent = n ? `/ ${n}` : '';
+  const doneN = g.steps.filter((s) => s.done).length;
+  doneEl.textContent = n ? `✓ ${doneN}/${n}` : '';
+
+  if (!st) {
+    titleEl.textContent = '还没有步骤';
+    noteEl.textContent = '点“自动节点”抓取宝箱节点；也可以“导入文本”或“＋ 步骤”手动加。';
+    timeEl.textContent = '—';
+    dirEl.textContent = '方向：—';
+    compassEl.innerHTML = compassSVG(null);
+    biliLink.hidden = true;
+    btnPrev.disabled = true; btnNext.disabled = true; btnDone.disabled = true;
+    btnDone.textContent = '✓ 完成'; btnDone.classList.remove('donebtn');
+    updateDocPip();
+    return;
+  }
+
+  titleEl.textContent = st.title || '(未命名步骤)';
+  noteEl.textContent = st.note || '';
+  const info = detectDir(st);
+  compassEl.innerHTML = compassSVG(info);
+  if (info) {
+    dirEl.innerHTML = '方向：<b>' + info.label + '</b>' + (info.type === 'abs' ? ' · ' + info.bearing + '°' : '');
+  } else {
+    dirEl.innerHTML = '方向：<b>—</b>';
+  }
+  timeEl.textContent = st.t == null ? '未设时间' : '⏱ ' + fmtTime(st.t);
+  const bili = g.bvid || g.aid;
+  if (bili && st.t != null && mediaMode(g) === 'bili') {
+    biliLink.hidden = false;
+    biliLink.href = biliWeb(g, st.t);
+    biliLink.textContent = '在 B 站看 ' + fmtTime(st.t);
+  } else {
+    biliLink.hidden = true;
+  }
+  btnPrev.disabled = g.current <= 0;
+  btnNext.disabled = g.current >= n - 1;
+  btnDone.disabled = false;
+  btnDone.textContent = st.done ? '✓ 已完成' : '✓ 完成';
+  btnDone.classList.toggle('donebtn', !!st.done);
+  updateDocPip();
+}
+
+function renderSteps(opts = {}) {
+  const g = activeGuide();
+  const panel = $('#stepsPanel');
+  if (!g) { panel.hidden = true; return; }
+  panel.hidden = false;
+  const list = $('#stepList');
+  const prevScroll = list.scrollTop;
+  $('#stepCount').textContent = g.steps.length ? `${g.steps.length} 步` : '';
+  list.innerHTML = '';
+
+  if (!g.steps.length) {
+    const p = document.createElement('p');
+    p.className = 'hint';
+    p.textContent = '还没有步骤。点“导入文本”或“＋ 步骤”开始。';
+    list.appendChild(p);
+  } else {
+    const media = mediaMode(g);
+    const seekable = isNativeMode(media);
+    g.steps.forEach((st, idx) => {
+      const row = document.createElement('div');
+      row.className = 'step' + (idx === g.current ? ' current' : '') + (st.done ? ' done' : '');
+      row.dataset.idx = String(idx);
+      row.tabIndex = 0;
+      row.setAttribute('role', 'button');
+      row.setAttribute('aria-current', idx === g.current ? 'step' : 'false');
+
+      const chk = document.createElement('button');
+      chk.type = 'button';
+      chk.className = 'chk';
+      chk.textContent = '✓';
+      chk.setAttribute('aria-label', st.done ? '标记为未完成' : '标记为完成');
+      chk.addEventListener('click', (e) => { e.stopPropagation(); toggleDone(idx); });
+
+      const main = document.createElement('div');
+      main.className = 'step-main';
+      const line = document.createElement('div');
+      line.className = 'step-line';
+
+      let timeEl;
+      if (st.t != null) {
+        if (media === 'bili') {
+          timeEl = document.createElement('a');
+          timeEl.href = biliWeb(g, st.t);
+          timeEl.target = '_blank';
+          timeEl.rel = 'noopener';
+          timeEl.className = 'st-time';
+          timeEl.textContent = fmtTime(st.t);
+          timeEl.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const gg = activeGuide();
+            if (gg && gg.steps[idx]) {
+              gg.current = idx;
+              save();
+              renderNow();
+              $$('#stepList .step').forEach((el, i) => el.classList.toggle('current', i === idx));
+              scrollCurrentIntoView();
+            }
+          });
+        } else {
+          timeEl = document.createElement('button');
+          timeEl.type = 'button';
+          timeEl.className = 'st-time';
+          timeEl.textContent = fmtTime(st.t);
+          timeEl.addEventListener('click', (e) => { e.stopPropagation(); selectStep(idx, true); });
+        }
+      } else {
+        timeEl = document.createElement('span');
+        timeEl.className = 'st-time';
+        timeEl.style.borderColor = 'transparent';
+        timeEl.style.opacity = '.35';
+        timeEl.textContent = '--:--';
+      }
+      const title = document.createElement('span');
+      title.className = 'st-title';
+      title.textContent = st.title || '(未命名)';
+      line.appendChild(timeEl);
+      line.appendChild(title);
+      main.appendChild(line);
+      if (st.note) {
+        const nt = document.createElement('div');
+        nt.className = 'st-note';
+        nt.textContent = st.note;
+        main.appendChild(nt);
+      }
+
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'st-edit';
+      edit.textContent = '✎';
+      edit.setAttribute('aria-label', '编辑步骤');
+      edit.addEventListener('click', (e) => { e.stopPropagation(); openStepDialog(idx); });
+
+      row.appendChild(chk);
+      row.appendChild(main);
+      row.appendChild(edit);
+      row.addEventListener('click', () => selectStep(idx, seekable));
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          selectStep(idx, seekable);
+        }
+      });
+      list.appendChild(row);
+    });
+  }
+  list.scrollTop = prevScroll;
+  if (opts.scroll) scrollCurrentIntoView();
+}
+
+function setStageLoading(on) {
+  const el = $('#stageLoading');
+  if (el) el.hidden = !on;
+}
+
+function syncSwapButton(g, mode) {
+  const btn = $('#btnSwapPlayer');
+  if (!btn) return;
+  if (mode === 'stream') {
+    btn.hidden = false;
+    btn.textContent = 'B站播放器';
+  } else if (mode === 'bili') {
+    if (g && g.cid) {
+      btn.hidden = false;
+      btn.textContent = g.stream ? '重试内部播放' : '内部播放';
+    } else {
+      btn.hidden = true;
+    }
+  } else {
+    btn.hidden = true;
+  }
+}
+
+function rememberPlayTime() {
+  const g = activeGuide();
+  if (!g) return;
+  const v = vidEl;
+  if (!Number.isFinite(v.currentTime)) return;
+  const mode = mediaMode(g);
+  if (mode === 'stream') {
+    g.playTime = v.currentTime;
+    save();
+  } else if (mode === 'local') {
+    const lv = localVideos.get(g.id);
+    if (lv && currentVideoSrc === lv.url) lv.time = v.currentTime;
+  }
+}
+
+function applyStage() {
+  const g = activeGuide();
+  const mode = g ? mediaMode(g) : 'none';
+  $('#stageWrap').dataset.mode = mode;
+  const stage = $('#stage');
+  const v = vidEl;
+  const fr = $('#biliFrame');
+  const curFrame = fr.getAttribute('src');
+  if (!isNativeMode(mode)) {
+    stopWatch();
+    hideWatchBar();
+  }
+
+  if (mode === 'local' || mode === 'stream') {
+    stage.className = 'stage local';
+    if (curFrame && curFrame !== 'about:blank') fr.src = 'about:blank';
+    let src = '';
+    let lv = null;
+    if (mode === 'local') {
+      lv = localVideos.get(g.id);
+      src = lv.url;
+    } else {
+      src = streamSrc(g);
+      $('#biliAppLink').href = biliApp(g);
+      $('#biliWebLink').href = biliWeb(g);
+    }
+    if (currentVideoSrc !== src) {
+      stopWatch();
+      hideWatchBar();
+      currentVideoSrc = src;
+      pendingSeek = mode === 'local'
+        ? (Number.isFinite(lv.time) ? lv.time : 0)
+        : (Number.isFinite(g.playTime) ? Math.max(0, g.playTime) : 0);
+      try { v.pause(); } catch (e) { /* ignore */ }
+      v.src = src;
+      v.load();
+      setStageLoading(true);
+    }
+    if (mode === 'local') {
+      $('#btnAlt').hidden = false;
+      $('#btnAlt').textContent = (g.bvid || g.aid) ? '改用B站' : '移除视频';
+    } else {
+      $('#btnAlt').hidden = true;
+    }
+  } else if (mode === 'bili') {
+    setStageLoading(false);
+    stage.className = 'stage bili';
+    if (!v.paused) v.pause();
+    const src = biliEmbed(g);
+    if (curFrame !== src) fr.src = src;
+    $('#biliAppLink').href = biliApp(g);
+    $('#biliWebLink').href = biliWeb(g);
+  } else {
+    setStageLoading(false);
+    if (!v.paused) v.pause();
+    stage.className = 'stage empty';
+    if (curFrame && curFrame !== 'about:blank') fr.src = 'about:blank';
+  }
+  syncSwapButton(g, mode);
+  updatePipVideoVisibility();
+  updateDocPip();
+}
+
+function renderAll(opts = {}) {
+  renderHeader();
+  applyStage();
+  renderNow();
+  renderSteps(opts);
+  renderPicker();
+}
+
+function scrollCurrentIntoView() {
+  const list = $('#stepList');
+  const el = list.querySelector('.step.current');
+  if (!el) return;
+  const lr = list.getBoundingClientRect();
+  const er = el.getBoundingClientRect();
+  if (er.top < lr.top) list.scrollTop += er.top - lr.top - 8;
+  else if (er.bottom > lr.bottom) list.scrollTop += er.bottom - lr.bottom + 8;
+}
+
+/* ---------- 操作 ---------- */
+function switchGuide(id) {
+  if (!id || id === S.activeId) return;
+  stopWatch();
+  hideWatchBar();
+  rememberPlayTime();
+  S.activeId = id;
+  const g = S.guides.find((x) => x.id === id);
+  if (g) g.lastActive = Date.now();
+  save();
+  applyStage();
+  renderAll();
+  scrollCurrentIntoView();
+}
+
+function selectStep(idx, seek = true) {
+  const g = activeGuide();
+  if (!g || !g.steps[idx]) return;
+  stopWatch();
+  hideWatchBar();
+  g.current = idx;
+  const v = vidEl;
+  if (seek && isNativeMode(mediaMode(g)) && g.steps[idx].t != null) {
+    const t = g.steps[idx].t;
+    try {
+      const dur = Number.isFinite(v.duration) ? v.duration : t;
+      v.currentTime = Math.max(0, Math.min(t, dur));
+    } catch (e) { /* ignore */ }
+    nextBoundary = computeNextBoundary(t);
+  }
+  save();
+  renderNow();
+  renderSteps();
+  scrollCurrentIntoView();
+}
+
+function toggleDone(idx) {
+  const g = activeGuide();
+  const st = g && g.steps[idx];
+  if (!st) return;
+  st.done = !st.done;
+  save();
+  renderNow();
+  renderSteps();
+  if (st.done && g.steps.length && g.steps.every((s) => s.done)) toast('整条路线已完成');
+}
+
+function computeNextBoundary(t) {
+  const g = activeGuide();
+  if (!g) return null;
+  const xs = g.steps.filter((s) => s.t != null && s.t > t + 0.2).map((s) => s.t).sort((a, b) => a - b);
+  return xs.length ? xs[0] : null;
+}
+
+function timeIndexAt(t) {
+  const g = activeGuide();
+  if (!g) return null;
+  let best = null;
+  for (let i = 0; i < g.steps.length; i++) {
+    const s = g.steps[i];
+    if (s.t != null && s.t <= t + 0.12) best = i;
+  }
+  return best;
+}
+
+function onTimeUpdate() {
+  const v = vidEl;
+  const g = activeGuide();
+  const t = v.currentTime;
+  if (!g || !Number.isFinite(t)) return;
+  const vt = $('#vTime');
+  if (vt) vt.textContent = fmtTime(t);
+  if (S.ui.autoPause && nextBoundary != null && t >= nextBoundary - 0.05 && !v.paused && !v.ended) {
+    v.pause();
+    const idx = timeIndexAt(nextBoundary);
+    if (idx != null) {
+      g.current = idx;
+      save();
+      renderNow();
+      renderSteps();
+    }
+    nextBoundary = computeNextBoundary(v.currentTime);
+    handleNodePause();
+    return;
+  }
+  const idx = timeIndexAt(t);
+  if (idx != null && idx !== g.current && isNativeMode(mediaMode(g))) {
+    g.current = idx;
+    save();
+    renderNow();
+    renderSteps();
+  }
+}
+
+function onSeeked() {
+  const v = vidEl;
+  const g = activeGuide();
+  if (!g) return;
+  if (!$('#watchBar').hidden) {
+    const st = g.steps[g.current];
+    if (!st || st.t == null || Math.abs((v.currentTime || 0) - st.t) > 1.5) {
+      stopWatch();
+      hideWatchBar();
+    }
+  }
+  const idx = timeIndexAt(v.currentTime);
+  if (idx != null && idx !== g.current) {
+    g.current = idx;
+    save();
+    renderNow();
+    renderSteps();
+  }
+  nextBoundary = computeNextBoundary(v.currentTime);
+}
+
+function onLoadedMetadata() {
+  const v = vidEl;
+  const g = activeGuide();
+  if (g && mediaMode(g) === 'stream') streamFailed.delete(g.id);
+  setStageLoading(false);
+  if (pendingSeek != null) {
+    try {
+      const dur = Number.isFinite(v.duration) ? v.duration : pendingSeek;
+      v.currentTime = Math.max(0, Math.min(pendingSeek, dur));
+    } catch (e) { /* ignore */ }
+    pendingSeek = null;
+  }
+  nextBoundary = computeNextBoundary(v.currentTime);
+}
+
+function togglePlay() {
+  const g = activeGuide();
+  const v = vidEl;
+  if (!g || !isNativeMode(mediaMode(g))) return;
+  if (v.paused) v.play().catch(() => toast('播放失败，可能视频格式不受支持'));
+  else v.pause();
+}
+
+function seekBy(d) {
+  const g = activeGuide();
+  const v = vidEl;
+  if (!g || !isNativeMode(mediaMode(g))) return;
+  const dur = Number.isFinite(v.duration) ? v.duration : Infinity;
+  v.currentTime = Math.max(0, Math.min(dur, (v.currentTime || 0) + d));
+}
+
+function cycleSpeed() {
+  const v = vidEl;
+  speedIdx = (speedIdx + 1) % SPEEDS.length;
+  v.playbackRate = SPEEDS[speedIdx];
+  $('#btnSpeed').textContent = SPEEDS[speedIdx] + '×';
+}
+
+function pickVideo() {
+  if (!activeGuide()) { toast('先新建一条攻略'); return; }
+  $('#videoFile').click();
+}
+
+function onPickVideoFile() {
+  const input = $('#videoFile');
+  const f = input.files && input.files[0];
+  input.value = '';
+  if (!f) return;
+  const g = activeGuide();
+  if (!g) { toast('先新建一条攻略'); return; }
+  const old = localVideos.get(g.id);
+  if (old) {
+    try { URL.revokeObjectURL(old.url); } catch (e) { /* ignore */ }
+  }
+  const url = URL.createObjectURL(f);
+  localVideos.set(g.id, { name: f.name, url, time: 0 });
+  currentVideoSrc = '';
+  pendingSeek = 0;
+  g.current = 0;
+  save();
+  vidEl.pause();
+  applyStage();
+  renderAll();
+  toast('已载入：' + f.name);
+}
+
+function clearLocalVideo() {
+  const g = activeGuide();
+  if (!g) return;
+  const lv = localVideos.get(g.id);
+  if (!lv) return;
+  if (currentVideoSrc === lv.url) {
+    vidEl.pause();
+    currentVideoSrc = '';
+  }
+  try { URL.revokeObjectURL(lv.url); } catch (e) { /* ignore */ }
+  localVideos.delete(g.id);
+  applyStage();
+  renderAll();
+}
+
+async function requestPip() {
+  const v = vidEl;
+  const g = activeGuide();
+  if (docPip && !docPip.closed) { toast('视频已经在小窗里了'); return; }
+  if (!g || !isNativeMode(mediaMode(g))) { toast('先选一个视频'); return; }
+  if (!document.pictureInPictureEnabled || !v.requestPictureInPicture) { toast('这个浏览器不支持画中画'); return; }
+  if (v.readyState < 1) { toast('视频还没准备好，稍等一下'); return; }
+  try { await v.requestPictureInPicture(); }
+  catch (e) { toast('画中画启动失败，先点播放再试'); }
+}
+
+function setWakeLabel() {
+  const b = $('#btnWake');
+  if (b) b.textContent = '屏幕常亮：' + (S.ui.wake ? '开' : '关');
+}
+
+async function acquireWake() {
+  if (!('wakeLock' in navigator)) return false;
+  if (wakeSentinel) return true;
+  try {
+    wakeSentinel = await navigator.wakeLock.request('screen');
+    wakeSentinel.addEventListener('release', () => { wakeSentinel = null; });
+    return true;
+  } catch (e) { wakeSentinel = null; return false; }
+}
+
+function releaseWake() {
+  if (wakeSentinel) {
+    try { wakeSentinel.release(); } catch (e) { /* ignore */ }
+    wakeSentinel = null;
+  }
+}
+
+async function toggleWake() {
+  if (S.ui.wake) {
+    S.ui.wake = false;
+    releaseWake();
+    save();
+    setWakeLabel();
+    toast('已关闭屏幕常亮');
+    return;
+  }
+  if (!('wakeLock' in navigator)) { toast('这个浏览器不支持屏幕常亮'); return; }
+  const ok = await acquireWake();
+  if (!ok) { toast('屏幕常亮开启失败'); return; }
+  S.ui.wake = true;
+  save();
+  setWakeLabel();
+  toast('已开启屏幕常亮');
+}
+
+/* ---------- 弹窗 ---------- */
+function openGuideDialog() {
+  $('#ngName').value = '';
+  $('#ngBili').value = '';
+  $('#ngSteps').value = '';
+  $('#ngErr').textContent = '';
+  const d = $('#dlgGuide');
+  if (!d.open) d.showModal();
+  setTimeout(() => $('#ngName').focus(), 60);
+}
+
+function createGuide() {
+  const name = ($('#ngName').value || '').trim().slice(0, 80) || '未命名攻略';
+  const biliRaw = ($('#ngBili').value || '').trim();
+  let bvid = '', aid = '', page = 1;
+  if (biliRaw) {
+    const p = parseBili(biliRaw);
+    if (p.error) { $('#ngErr').textContent = p.error; return; }
+    bvid = p.bvid; aid = p.aid; page = p.page;
+  }
+  const steps = sortSteps(parseSteps($('#ngSteps').value));
+  const g = { id: uid(), name, bvid, aid, page, steps, current: 0, createdAt: Date.now() };
+  stopWatch();
+  hideWatchBar();
+  S.guides.push(g);
+  S.activeId = g.id;
+  save();
+  $('#dlgGuide').close();
+  applyStage();
+  renderAll();
+  toast(steps.length ? `已创建攻略，${steps.length} 步` : '已创建攻略，还没有步骤');
+}
+
+function openBiliDialog() {
+  const g = activeGuide();
+  if (!g) { openGuideDialog(); return; }
+  $('#biliInput').value = g.bvid ? biliWeb(g) : (g.aid ? `https://www.bilibili.com/video/av${g.aid}` : '');
+  $('#biliErr').textContent = '';
+  const d = $('#dlgBili');
+  if (!d.open) d.showModal();
+  setTimeout(() => $('#biliInput').focus(), 60);
+}
+
+function saveBili() {
+  const g = activeGuide();
+  if (!g) return;
+  const p = parseBili($('#biliInput').value);
+  if (p.error) { $('#biliErr').textContent = p.error; return; }
+  const lv = localVideos.get(g.id);
+  if (lv) {
+    try { URL.revokeObjectURL(lv.url); } catch (e) { /* ignore */ }
+    if (currentVideoSrc === lv.url) {
+      vidEl.pause();
+      currentVideoSrc = '';
+    }
+    localVideos.delete(g.id);
+  }
+  g.bvid = p.bvid;
+  g.aid = p.aid;
+  g.page = p.page;
+  g.cid = 0;
+  g.stream = false;
+  g.pages = [];
+  g.season = null;
+  g.videoTitle = '';
+  g.owner = '';
+  g.cover = '';
+  g.playTime = 0;
+  streamFailed.delete(g.id);
+  save();
+  $('#dlgBili').close();
+  applyStage();
+  renderAll();
+  toast('已设置 B 站视频');
+}
+
+function openStepDialog(idx) {
+  const g = activeGuide();
+  if (!g) { openGuideDialog(); return; }
+  editingStepIdx = idx;
+  $('#stErr').textContent = '';
+  if (idx >= 0 && g.steps[idx]) {
+    const s = g.steps[idx];
+    $('#stepDlgTitle').textContent = '编辑步骤';
+    $('#stTime').value = s.t != null ? fmtTime(s.t) : '';
+    $('#stTitle').value = s.title || '';
+    $('#stNote').value = s.note || '';
+    $('#stDir').value = validDir(s.dir);
+    $('#stDelete').hidden = false;
+  } else {
+    $('#stepDlgTitle').textContent = '新增步骤';
+    $('#stTime').value = '';
+    $('#stTitle').value = '';
+    $('#stNote').value = '';
+    $('#stDir').value = 'auto';
+    $('#stDelete').hidden = true;
+  }
+  const d = $('#dlgStep');
+  if (!d.open) d.showModal();
+  setTimeout(() => $('#stTitle').focus(), 60);
+}
+
+function resortSteps(g, keepId) {
+  g.steps = sortSteps(g.steps);
+  if (keepId) {
+    const i = g.steps.findIndex((s) => s.id === keepId);
+    if (i >= 0) g.current = i;
+  }
+  if (g.current > g.steps.length - 1) g.current = Math.max(0, g.steps.length - 1);
+}
+
+function saveStep() {
+  const g = activeGuide();
+  if (!g) return;
+  const title = ($('#stTitle').value || '').trim();
+  if (!title) { $('#stErr').textContent = '标题不能为空'; return; }
+  const pt = parseTime($('#stTime').value || '');
+  if (pt === undefined) { $('#stErr').textContent = '时间格式请用 00:35 或 1:02:10'; return; }
+  const note = ($('#stNote').value || '').trim();
+  const dir = validDir($('#stDir').value);
+  stopWatch();
+  hideWatchBar();
+  if (editingStepIdx >= 0 && g.steps[editingStepIdx]) {
+    const s = g.steps[editingStepIdx];
+    s.t = pt; s.title = title; s.note = note; s.dir = dir;
+  } else {
+    g.steps.push({ id: uid(), t: pt, title, note, dir, done: false });
+  }
+  const curId = g.steps[g.current] ? g.steps[g.current].id : null;
+  resortSteps(g, curId);
+  save();
+  $('#dlgStep').close();
+  renderNow();
+  renderSteps({ scroll: true });
+  applyStage();
+}
+
+function deleteStepFromDialog() {
+  const g = activeGuide();
+  if (!g || editingStepIdx < 0 || !g.steps[editingStepIdx]) return;
+  const st = g.steps[editingStepIdx];
+  if (!window.confirm(`删除步骤“${st.title}”？`)) return;
+  stopWatch();
+  hideWatchBar();
+  const d = editingStepIdx;
+  const c = g.current;
+  g.steps.splice(d, 1);
+  if (d < c) g.current = c - 1;
+  else if (d === c) g.current = Math.min(c, Math.max(0, g.steps.length - 1));
+  if (g.current > g.steps.length - 1) g.current = Math.max(0, g.steps.length - 1);
+  save();
+  $('#dlgStep').close();
+  renderNow();
+  renderSteps();
+  applyStage();
+}
+
+function openImportDialog() {
+  if (!activeGuide()) { openGuideDialog(); return; }
+  $('#impText').value = '';
+  $('#impReplace').checked = false;
+  $('#impErr').textContent = '';
+  const d = $('#dlgImport');
+  if (!d.open) d.showModal();
+  setTimeout(() => $('#impText').focus(), 60);
+}
+
+function applyImport() {
+  const g = activeGuide();
+  if (!g) return;
+  const steps = parseSteps($('#impText').value);
+  if (!steps.length) { $('#impErr').textContent = '没有解析到步骤，请检查格式'; return; }
+  stopWatch();
+  hideWatchBar();
+  const replace = $('#impReplace').checked;
+  const curId = replace ? null : (g.steps[g.current] ? g.steps[g.current].id : null);
+  g.steps = replace ? steps : g.steps.concat(steps);
+  resortSteps(g, curId);
+  if (replace) g.current = 0;
+  save();
+  $('#dlgImport').close();
+  renderNow();
+  renderSteps({ scroll: true });
+  applyStage();
+  toast(`已${replace ? '替换为' : '追加'} ${steps.length} 步`);
+}
+
+function openHelp() {
+  const d = $('#dlgHelp');
+  if (!d.open) d.showModal();
+}
+
+function setCompact(on) {
+  S.ui.compact = !!on;
+  document.body.classList.toggle('compact', S.ui.compact);
+  $('#btnCompact').textContent = S.ui.compact ? '展开' : '紧凑';
+  save();
+}
+
+function toggleCompact() { setCompact(!S.ui.compact); }
+
+function openMenu() {
+  setWakeLabel();
+  const d = $('#dlgMenu');
+  if (!d.open) d.showModal();
+}
+
+/* ---------- 数据导入导出 ---------- */
+function sanitizeGuide(x) {
+  if (!x || typeof x !== 'object') return null;
+  let bvid = '';
+  if (typeof x.bvid === 'string') {
+    const m = x.bvid.match(/BV[0-9A-Za-z]{10}/);
+    if (m) bvid = m[0];
+  }
+  let aid = '';
+  if (x.aid != null && /^\d+$/.test(String(x.aid))) aid = String(x.aid);
+  const page = Math.max(1, parseInt(x.page, 10) || 1);
+  const steps = [];
+  if (Array.isArray(x.steps)) {
+    for (const s of x.steps) {
+      if (!s || typeof s !== 'object') continue;
+      let t = null;
+      if (typeof s.t === 'number' && Number.isFinite(s.t) && s.t >= 0) t = Math.floor(s.t);
+      else if (typeof s.t === 'string') {
+        const p = parseTime(s.t);
+        if (p !== undefined && p != null) t = p;
+      }
+      const title = String(s.title == null ? '' : s.title).slice(0, 160).trim();
+      const note = String(s.note == null ? '' : s.note).slice(0, 2000);
+      if (!title && !note) continue;
+      steps.push({ id: uid(), t, title: title || '(未命名步骤)', note, dir: validDir(s.dir), done: !!s.done });
+    }
+  }
+  const cid = Number(x.cid) || 0;
+  return {
+    id: uid(),
+    name: (String(x.name == null ? '' : x.name).trim().slice(0, 80)) || '导入的攻略',
+    bvid, aid, cid,
+    stream: !!(x.stream && cid),
+    pages: cleanPages(x.pages),
+    season: cleanSeason(x.season),
+    page,
+    videoTitle: String(x.videoTitle || '').slice(0, 200),
+    owner: String(x.owner || '').slice(0, 80),
+    cover: String(x.cover || ''),
+    playTime: Number.isFinite(x.playTime) ? Math.max(0, x.playTime) : 0,
+    steps: sortSteps(steps),
+    current: 0,
+    createdAt: Date.now()
+  };
+}
+
+function exportGuides() {
+  const data = { app: 'guiderun', v: 1, exportedAt: new Date().toISOString(), guides: S.guides };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'guiderun-' + new Date().toISOString().slice(0, 10) + '.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  toast('已导出攻略 JSON');
+}
+
+async function importGuidesFile() {
+  const input = $('#jsonFile');
+  const f = input.files && input.files[0];
+  input.value = '';
+  if (!f) return;
+  try {
+    const text = await f.text();
+    const data = JSON.parse(text);
+    const list = Array.isArray(data) ? data : (data && Array.isArray(data.guides) ? data.guides : null);
+    if (!list) { toast('文件里没有找到攻略数据'); return; }
+    const imported = list.map(sanitizeGuide).filter(Boolean);
+    if (!imported.length) { toast('没有可导入的攻略'); return; }
+    S.guides.push(...imported);
+    S.activeId = imported[imported.length - 1].id;
+    save();
+    applyStage();
+    renderAll();
+    toast(`已导入 ${imported.length} 条攻略`);
+  } catch (e) {
+    toast('导入失败：不是有效的 JSON 文件');
+  }
+}
+
+function deleteCurrentGuide() {
+  const g = activeGuide();
+  if (!g) { toast('当前没有攻略'); return; }
+  if (!window.confirm(`删除攻略“${g.name}”？这一步不会删本地视频文件。`)) return;
+  const lv = localVideos.get(g.id);
+  if (lv) {
+    try { URL.revokeObjectURL(lv.url); } catch (e) { /* ignore */ }
+    if (currentVideoSrc === lv.url) currentVideoSrc = '';
+    localVideos.delete(g.id);
+  }
+  const i = S.guides.findIndex((x) => x.id === g.id);
+  S.guides.splice(i, 1);
+  S.activeId = S.guides.length ? S.guides[Math.min(i, S.guides.length - 1)].id : null;
+  save();
+  $('#dlgMenu').close();
+  applyStage();
+  renderAll();
+  toast('已删除攻略');
+}
+
+/* ---------- B 站发现 / 自动宝箱节点 / 合集选择 ---------- */
+async function apiJson(url) {
+  let res;
+  try { res = await fetch(url, { cache: 'no-store' }); }
+  catch (e) { throw new Error('连不上本地服务，请确认电脑版服务（run.bat / start.sh）还在运行'); }
+  let data;
+  try { data = await res.json(); }
+  catch (e) { throw new Error('服务返回异常'); }
+  if (!res.ok || data.ok === false) {
+    throw new Error((data && data.message) || ('请求失败（HTTP ' + res.status + '）'));
+  }
+  return data;
+}
+
+async function apiPostJson(url, body) {
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {})
+    });
+  } catch (e) { throw new Error('连不上本地服务，请确认电脑版服务（run.bat / start.sh）还在运行'); }
+  let data;
+  try { data = await res.json(); }
+  catch (e) { throw new Error('服务返回异常'); }
+  if (!res.ok || data.ok === false) {
+    throw new Error((data && data.message) || ('请求失败（HTTP ' + res.status + '）'));
+  }
+  return data;
+}
+
+/* ---------- 暂停后识别游戏完成，自动续播 ---------- */
+
+function setWatchDetail(text) {
+  const el = $('#watchDetail');
+  if (el) el.textContent = text;
+}
+
+function showWatchBar(detail) {
+  const el = $('#watchBar');
+  if (!el) return;
+  if (detail) setWatchDetail(detail);
+  el.hidden = false;
+}
+
+function hideWatchBar() {
+  const el = $('#watchBar');
+  if (el) el.hidden = true;
+}
+
+function watchStopServer(session) {
+  if (!session) return;
+  fetch('/api/watch/stop', {
+    method: 'POST', keepalive: true,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session })
+  }).catch(() => {});
+}
+
+function stopWatch() {
+  if (watchPoll) { clearInterval(watchPoll); watchPoll = 0; }
+  const s = watchSession;
+  watchSession = '';
+  watchStepId = '';
+  watchGuideId = '';
+  watchStopServer(s);
+  updateDocPip();
+}
+
+function handleNodePause() {
+  const g = activeGuide();
+  if (!g || !g.steps.length) return;
+  if (!S.ui.watch) {
+    stopWatch();
+    showWatchBar('检测未开启：完成收集后点“已收集，继续”；要自动续播，点“检测设置”开启。');
+    return;
+  }
+  showWatchBar('正在启动游戏检测…');
+  startWatch();
+}
+
+async function startWatch() {
+  const g = activeGuide();
+  const st = g && g.steps[g.current];
+  if (!g || !st) return;
+  stopWatch();
+  if (!S.ui.watch) {
+    setWatchDetail('检测已关闭：完成收集后点“已收集，继续”。');
+    return;
+  }
+  const session = 'w' + uid();
+  watchSession = session;
+  watchStepId = st.id;
+  watchGuideId = g.id;
+  updateDocPip();
+  showWatchBar('正在启动游戏检测…');
+  try {
+    await apiPostJson('/api/watch/start', {
+      session,
+      keywords: cleanWatchKeywords(S.ui.watchKeywords)
+    });
+    if (watchSession !== session) {
+      watchStopServer(session);
+      return;
+    }
+    setWatchDetail('检测中：完成收集后自动继续');
+    if (watchPoll) clearInterval(watchPoll);
+    watchPoll = setInterval(() => pollWatch(session), 1000);
+    updateDocPip();
+  } catch (e) {
+    if (watchSession !== session) return;
+    watchSession = '';
+    watchStepId = '';
+    watchGuideId = '';
+    setWatchDetail('检测不可用：' + e.message + '。请手动点“已收集，继续”。');
+    updateDocPip();
+  }
+}
+
+async function pollWatch(session) {
+  if (watchSession !== session) return;
+  try {
+    const d = await apiJson('/api/watch/status?session=' + encodeURIComponent(session));
+    if (watchSession !== session) return;
+    if (d.state === 'done') {
+      autoContinueAfterDetection(session, d.keyword || '');
+      return;
+    }
+    if (d.state === 'error' || d.state === 'timeout' || d.state === 'stopped' || d.state === 'stale') {
+      if (watchPoll) { clearInterval(watchPoll); watchPoll = 0; }
+      watchSession = '';
+      watchStepId = '';
+      watchGuideId = '';
+      if (d.state === 'error') setWatchDetail('检测失败：' + (d.message || '未知错误') + '。请手动点“已收集，继续”。');
+      else if (d.state === 'timeout') setWatchDetail('检测超时，请手动点“已收集，继续”。');
+      else if (d.state === 'stopped') setWatchDetail('检测已停止，请手动点“已收集，继续”。');
+      else setWatchDetail('检测会话已失效，请手动点“已收集，继续”。');
+      updateDocPip();
+      return;
+    }
+    if (d.state === 'watching') {
+      const cur = $('#watchDetail');
+      if (cur && cur.textContent.indexOf('检测中') !== 0) setWatchDetail('检测中：完成收集后自动继续');
+    }
+  } catch (e) {
+    /* transient network error: keep polling while the watcher remains valid */
+  }
+}
+
+function autoContinueAfterDetection(session, keyword) {
+  if (watchSession !== session) return;
+  const g = activeGuide();
+  const st = g && g.steps[g.current];
+  const same = !!(g && st && g.id === watchGuideId && st.id === watchStepId);
+  if (watchPoll) { clearInterval(watchPoll); watchPoll = 0; }
+  watchStopServer(watchSession);
+  watchSession = '';
+  watchStepId = '';
+  watchGuideId = '';
+  updateDocPip();
+  if (same) {
+    st.done = true;
+    save();
+    renderNow();
+    renderSteps();
+  }
+  const v = vidEl;
+  setWatchDetail('检测到收集完成，继续播放…');
+  if (v.paused) {
+    v.play().then(() => {
+      hideWatchBar();
+      toast('检测到收集完成' + (keyword ? '（' + keyword + '）' : '') + '，继续播放');
+    }).catch(() => {
+      setWatchDetail('检测到完成，但浏览器拦截了自动播放，请点播放。');
+    });
+  } else {
+    hideWatchBar();
+    toast('检测到收集完成，继续播放');
+  }
+}
+
+function manualWatchContinue() {
+  const g = activeGuide();
+  const st = g && g.steps[g.current];
+  stopWatch();
+  hideWatchBar();
+  if (st) {
+    st.done = true;
+    save();
+    renderNow();
+    renderSteps();
+  }
+  const v = vidEl;
+  if (g && isNativeMode(mediaMode(g)) && v.paused) {
+    v.play().catch(() => toast('自动播放被拦截，请点播放'));
+  }
+}
+
+function syncWatchSettingChange() {
+  $('#watchDetect').checked = !!S.ui.watch;
+  if (!S.ui.watch) {
+    stopWatch();
+    if (!$('#watchBar').hidden) setWatchDetail('检测已关闭：完成收集后点“已收集，继续”。');
+    updateDocPip();
+    return;
+  }
+  if (!$('#watchBar').hidden && vidEl.paused && !watchSession) startWatch();
+  updateDocPip();
+}
+
+async function onWatchDetectChange(e) {
+  const want = !!e.target.checked;
+  if (want) {
+    try {
+      const av = await apiJson('/api/watch/available');
+      if (!av.available) {
+        e.target.checked = false;
+        S.ui.watch = false;
+        save();
+        toast('自动续播不可用：' + (av.reason || '检测环境未就绪'));
+        return;
+      }
+    } catch (err) {
+      e.target.checked = false;
+      S.ui.watch = false;
+      save();
+      toast('自动续播不可用：' + err.message);
+      return;
+    }
+    if (e.target.checked !== want) return;
+  }
+  S.ui.watch = want;
+  save();
+  syncWatchSettingChange();
+}
+
+function openWatchSettings() {
+  const enable = $('#watchEnable');
+  const kws = $('#watchKeywords');
+  const err = $('#watchErr');
+  const avail = $('#watchAvail');
+  enable.checked = !!S.ui.watch;
+  kws.value = cleanWatchKeywords(S.ui.watchKeywords).join('\n');
+  err.textContent = '';
+  avail.textContent = '正在检查本机检测环境…';
+  avail.className = 'hint';
+  if (!$('#dlgWatch').open) $('#dlgWatch').showModal();
+  apiJson('/api/watch/available').then((av) => {
+    avail.textContent = av.available
+      ? '本机检测环境：可用（屏幕采集 + 本地 OCR）'
+      : '本机检测环境：不可用 — ' + (av.reason || '未知原因');
+    avail.className = 'hint ' + (av.available ? 'ok' : 'bad');
+  }).catch((e) => {
+    avail.textContent = '本机检测环境不可用：' + e.message;
+    avail.className = 'hint bad';
+  });
+}
+
+async function saveWatchSettings() {
+  const err = $('#watchErr');
+  const kws = normalizeWatchKeywords($('#watchKeywords').value);
+  if (!kws.length) { err.textContent = '至少保留一个关键词'; return; }
+  const want = !!$('#watchEnable').checked;
+  if (want) {
+    try {
+      const av = await apiJson('/api/watch/available');
+      if (!av.available) { err.textContent = '检测环境不可用：' + (av.reason || '未知原因'); return; }
+    } catch (e) {
+      err.textContent = '检测环境不可用：' + e.message;
+      return;
+    }
+    if (!$('#dlgWatch').open) return;
+  }
+  S.ui.watch = want;
+  S.ui.watchKeywords = kws;
+  save();
+  $('#dlgWatch').close();
+  $('#watchDetect').checked = want;
+  if (!want) {
+    stopWatch();
+    if (!$('#watchBar').hidden) setWatchDetail('检测已关闭：完成收集后点“已收集，继续”。');
+  } else if (!$('#watchBar').hidden && vidEl.paused) {
+    startWatch();
+  }
+  updateDocPip();
+  toast('自动续播设置已保存');
+}
+
+function mkEl(tag, cls, text) {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (text != null) el.textContent = text;
+  return el;
+}
+
+function mkImg(src, cls, alt) {
+  const img = document.createElement('img');
+  img.className = cls;
+  img.loading = 'lazy';
+  img.alt = alt || '';
+  img.referrerPolicy = 'no-referrer';
+  if (src) img.src = src;
+  else img.style.visibility = 'hidden';
+  img.addEventListener('error', () => { img.style.visibility = 'hidden'; });
+  return img;
+}
+
+function fmtCount(n) {
+  n = Number(n) || 0;
+  if (n >= 100000000) return (n / 100000000).toFixed(1).replace(/\.0$/, '') + '亿';
+  if (n >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, '') + '万';
+  return String(n);
+}
+
+function fmtDate(ts) {
+  if (!ts) return '';
+  try {
+    const d = new Date(Number(ts) * 1000);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  } catch (e) { return ''; }
+}
+
+function pageInfo(meta, page) {
+  const pages = Array.isArray(meta.pages) ? meta.pages : [];
+  const target = Number(page) || 1;
+  const p = pages.find((x) => Number(x.page) === target) || pages[0];
+  if (p) return { page: Number(p.page) || 1, cid: p.cid || meta.cid };
+  return { page: target, cid: meta.cid };
+}
+
+function nodesToSteps(nodes) {
+  let chestNo = 0;
+  return sortSteps((nodes || []).map((n) => {
+    const src = n.source || '';
+    const rawTitle = String(n.title || '宝箱').slice(0, 160);
+    let title = rawTitle;
+    let note = String(n.note || (src ? '来源：' + src : '自动节点')).slice(0, 300);
+    if (src === '弹幕') {
+      chestNo += 1;
+      title = '宝箱节点 #' + chestNo;
+      const conf = Number.isFinite(n.confidence) ? ('（置信 ' + Math.round(n.confidence * 100) + '%）') : '';
+      note = '弹幕' + conf + '：' + rawTitle.slice(0, 150);
+    }
+    return {
+      id: uid(),
+      t: Number.isFinite(n.t) ? Math.max(0, Math.floor(n.t)) : null,
+      title,
+      note,
+      dir: 'auto',
+      done: false
+    };
+  }));
+}
+
+function ensureVideoGuide(meta, page, cid, nodeResp) {
+  page = Math.max(1, parseInt(page, 10) || 1);
+  cid = Number(cid) || Number(meta.cid) || 0;
+  const nodes = nodeResp && Array.isArray(nodeResp.nodes) ? nodeResp.nodes : [];
+  const autoSteps = nodesToSteps(nodes);
+  const fields = {
+    bvid: meta.bvid || '',
+    aid: meta.aid != null ? String(meta.aid) : '',
+    page,
+    cid,
+    stream: !!cid,
+    pages: cleanPages(meta.pages),
+    season: cleanSeason(meta.season),
+    videoTitle: String(meta.title || '').slice(0, 200),
+    owner: String((meta.owner && meta.owner.name) || '').slice(0, 80),
+    cover: String(meta.cover || '')
+  };
+  let g = S.guides.find((x) => x.bvid === meta.bvid && (Number(x.page) || 1) === page);
+  if (!g) {
+    const multi = fields.pages.length > 1;
+    let name = String(meta.title || 'B 站视频').slice(0, 76) || 'B 站视频';
+    if (multi && page > 1) name = (name + '（P' + page + '）').slice(0, 80);
+    g = { id: uid(), name, ...fields, steps: autoSteps, current: 0, createdAt: Date.now() };
+    S.guides.push(g);
+  } else {
+    Object.assign(g, fields);
+    if (!g.steps || !g.steps.length) g.steps = autoSteps;
+    if (!g.name) g.name = String(meta.title || '未命名攻略').slice(0, 80);
+    if (g.current >= g.steps.length) g.current = Math.max(0, g.steps.length - 1);
+  }
+  streamFailed.delete(g.id);
+  g.lastActive = Date.now();
+  return g;
+}
+
+function renderPicker() {
+  const g = activeGuide();
+  const bar = $('#pickerBar');
+  const sr = $('#pickerSeasonRow');
+  const pr = $('#pickerPageRow');
+  if (!g) { bar.hidden = true; return; }
+  let any = false;
+  const eps = g.season && Array.isArray(g.season.episodes) ? g.season.episodes : [];
+  if (eps.length > 1) {
+    sr.hidden = false; any = true;
+    const sel = $('#seasonSel');
+    sel.innerHTML = '';
+    eps.forEach((ep, i) => {
+      const o = document.createElement('option');
+      o.value = String(i);
+      o.textContent = String(i + 1) + ' / ' + eps.length + '  ' + (ep.title || '');
+      sel.appendChild(o);
+    });
+    let idx = eps.findIndex((ep) => ep.bvid === g.bvid && (Number(ep.page) || 1) === (Number(g.page) || 1));
+    if (idx < 0) idx = eps.findIndex((ep) => ep.bvid === g.bvid);
+    if (idx >= 0) sel.value = String(idx);
+    sel.disabled = !!navBusy;
+    const label = $('#seasonLabel');
+    if (label) label.textContent = '合集 · ' + (g.season.title || (eps.length + ' 集'));
+  } else {
+    sr.hidden = true;
+  }
+  const pages = Array.isArray(g.pages) ? g.pages : [];
+  if (pages.length > 1) {
+    pr.hidden = false; any = true;
+    const sel = $('#pageSel');
+    sel.innerHTML = '';
+    pages.forEach((p) => {
+      const o = document.createElement('option');
+      o.value = String(p.page);
+      o.textContent = 'P' + p.page + (p.part ? ' ' + p.part : '');
+      sel.appendChild(o);
+    });
+    sel.value = String(g.page || 1);
+    sel.disabled = !!navBusy;
+  } else {
+    pr.hidden = true;
+  }
+  bar.hidden = !any;
+}
+
+function autoAdvanceNext() {
+  const g = activeGuide();
+  if (!g) return false;
+  const curPage = Number(g.page) || 1;
+  const pages = Array.isArray(g.pages) ? g.pages : [];
+  const nextPage = pages.find((p) => (Number(p.page) || 0) > curPage);
+  if (nextPage && g.bvid) {
+    toast('自动连播：切到 P' + nextPage.page + ' …');
+    switchVideoRef(g.bvid, nextPage.page).then(() => {
+      const ng = activeGuide();
+      if (!ng || ng.bvid !== g.bvid || (Number(ng.page) || 1) !== (Number(nextPage.page) || 1)) return;
+      try { vidEl.play().catch(() => {}); } catch (e) { /* ignore */ }
+    });
+    return true;
+  }
+  const eps = (g.season && Array.isArray(g.season.episodes)) ? g.season.episodes : [];
+  if (eps.length) {
+    const idx = eps.findIndex((e) => e.bvid === g.bvid && (Number(e.page) || 1) === curPage);
+    const nextEp = idx >= 0 ? eps[idx + 1] : null;
+    if (nextEp && nextEp.bvid) {
+      toast('自动连播：下一集 ' + String(nextEp.title || '').slice(0, 24) + ' …');
+      switchVideoRef(nextEp.bvid, nextEp.page || 1).then(() => {
+        try { vidEl.play().catch(() => {}); } catch (e) { /* ignore */ }
+      });
+      return true;
+    }
+  }
+  return false;
+}
+
+async function switchVideoRef(bvid, page) {
+  if (!bvid || navBusy) return;
+  navBusy = true;
+  stopWatch();
+  hideWatchBar();
+  renderPicker();
+  toast('正在读取视频…');
+  try {
+    const meta = await apiJson('/api/video?bvid=' + encodeURIComponent(bvid));
+    if (!meta.bvid) meta.bvid = bvid;
+    const pg = pageInfo(meta, page);
+    let nodeResp = null;
+    if (pg.cid) {
+      try {
+        nodeResp = await apiJson('/api/nodes?bvid=' + encodeURIComponent(meta.bvid) +
+          '&cid=' + encodeURIComponent(pg.cid) + '&page=' + pg.page);
+      } catch (e) { nodeResp = null; }
+    }
+    rememberPlayTime();
+    const g = ensureVideoGuide(meta, pg.page, pg.cid || meta.cid, nodeResp);
+    S.activeId = g.id;
+    save();
+    applyStage();
+    renderAll();
+    toast('已切换：' + String(g.name || '').slice(0, 30));
+  } catch (e) {
+    toast('切换失败：' + e.message);
+  } finally {
+    navBusy = false;
+    renderPicker();
+  }
+}
+
+async function regenerateNodes() {
+  const g = activeGuide();
+  if (!g) { toast('当前没有攻略'); return; }
+  if (!g.bvid) { toast('当前攻略没有 B 站视频'); return; }
+  if (navBusy) return;
+  navBusy = true;
+  stopWatch();
+  hideWatchBar();
+  const b1 = $('#btnAutoNodes');
+  const b2 = $('#btnRegenNodes');
+  if (b1) b1.disabled = true;
+  if (b2) b2.disabled = true;
+  try {
+    if (!g.cid) {
+      toast('正在读取视频信息…');
+      const meta = await apiJson('/api/video?bvid=' + encodeURIComponent(g.bvid));
+      if (!meta.bvid) meta.bvid = g.bvid;
+      const pg = pageInfo(meta, g.page || 1);
+      g.cid = pg.cid || meta.cid || 0;
+      g.pages = cleanPages(meta.pages);
+      g.season = cleanSeason(meta.season) || g.season;
+      g.videoTitle = String(meta.title || '').slice(0, 200);
+      g.owner = String((meta.owner && meta.owner.name) || '').slice(0, 80);
+      g.cover = String(meta.cover || '');
+      if (g.cid) g.stream = true;
+      streamFailed.delete(g.id);
+      save();
+    }
+    toast('正在抓取宝箱节点…');
+    const data = await apiJson('/api/nodes?bvid=' + encodeURIComponent(g.bvid) +
+      '&cid=' + encodeURIComponent(g.cid || '') + '&page=' + (g.page || 1));
+    const nodes = data.nodes || [];
+    if (!nodes.length) {
+      toast('没有识别到可靠节点：' + String(data.hint || '可手动添加或导入文本').slice(0, 110));
+      renderAll();
+      return;
+    }
+    if (g.steps.length && !window.confirm(`用自动生成的 ${nodes.length} 个节点替换现有 ${g.steps.length} 步？`)) return;
+    g.steps = nodesToSteps(nodes);
+    g.current = 0;
+    save();
+    applyStage();
+    renderAll();
+    const srcs = nodes.reduce((m, x) => { const k = x.source || '未知'; m[k] = (m[k] || 0) + 1; return m; }, {});
+    const srcText = Object.keys(srcs).map((k) => k + srcs[k]).join(' / ');
+    toast('已生成 ' + nodes.length + ' 个' + (data.kind === 'chapter' ? '章节' : '宝箱') + '节点（' + srcText + '）');
+  } catch (e) {
+    toast('抓取失败：' + e.message);
+  } finally {
+    navBusy = false;
+    if (b1) b1.disabled = false;
+    if (b2) b2.disabled = false;
+  }
+}
+
+function saveSearchHistory(q, tab) {
+  q = String(q || '').trim().slice(0, 60);
+  if (!q) return;
+  if (!S.hub) S.hub = { searchHistory: [], followed: [] };
+  const list = S.hub.searchHistory || (S.hub.searchHistory = []);
+  const i = list.findIndex((h) => h && h.q === q && h.tab === tab);
+  if (i >= 0) list.splice(i, 1);
+  list.unshift({ q, tab, at: Date.now() });
+  if (list.length > 20) list.length = 20;
+  save();
+}
+
+function isFollowedUp(mid) {
+  return !!(S.hub && (S.hub.followed || []).some((u) => String(u.mid) === String(mid)));
+}
+
+function toggleFollowUp(user) {
+  if (!user || user.mid == null) return;
+  if (!S.hub) S.hub = { searchHistory: [], followed: [] };
+  const list = S.hub.followed || (S.hub.followed = []);
+  const i = list.findIndex((u) => String(u.mid) === String(user.mid));
+  if (i >= 0) {
+    list.splice(i, 1);
+    toast('已取消关注 ' + (user.name || ''));
+  } else {
+    list.unshift({
+      mid: String(user.mid), name: String(user.name || ''), face: String(user.face || ''),
+      fans: Number(user.fans) || 0, videos: Number(user.videos) || 0,
+      sign: String(user.sign || ''), at: Date.now()
+    });
+    toast('已关注 ' + (user.name || '') + '，下次在「B 站发现」里直接点');
+  }
+  save();
+  renderHub();
+}
+
+function renderHubQuick() {
+  const box = $('#hubQuick');
+  if (!box) return;
+  box.innerHTML = '';
+  const hist = (S.hub && S.hub.searchHistory) || [];
+  if (hist.length) {
+    const row = mkEl('div', 'qrow');
+    row.appendChild(mkEl('span', 'qlabel', '最近搜索'));
+    hist.slice(0, 12).forEach((h) => {
+      const b = mkEl('button', 'qchip', h.q);
+      b.type = 'button';
+      b.title = (h.tab === 'user' ? '找 UP 主' : '搜攻略视频') + '：' + h.q;
+      b.addEventListener('click', () => {
+        hub.tab = h.tab;
+        hub.query = h.q;
+        const qi = $('#hubQuery');
+        if (qi) qi.value = h.q;
+        $$('#hubTabs button').forEach((x) => x.classList.toggle('on', x.dataset.tab === hub.tab));
+        doHubSearch(1);
+      });
+      row.appendChild(b);
+    });
+    const clr = mkEl('button', 'qchip qclear', '清空');
+    clr.type = 'button';
+    clr.addEventListener('click', () => { S.hub.searchHistory = []; save(); renderHubQuick(); });
+    row.appendChild(clr);
+    box.appendChild(row);
+  }
+  const fol = (S.hub && S.hub.followed) || [];
+  if (fol.length) {
+    const row = mkEl('div', 'qrow');
+    row.appendChild(mkEl('span', 'qlabel', '关注'));
+    fol.slice(0, 12).forEach((u) => {
+      const b = mkEl('button', 'qchip', u.name || ('UP ' + u.mid));
+      b.type = 'button';
+      b.addEventListener('click', () => openUp(u));
+      row.appendChild(b);
+    });
+    box.appendChild(row);
+  }
+  const rec = S.guides.filter((g) => g.bvid)
+    .sort((a, b) => (Number(b.lastActive) || Number(b.createdAt) || 0) - (Number(a.lastActive) || Number(a.createdAt) || 0))
+    .slice(0, 8);
+  if (rec.length) {
+    const row = mkEl('div', 'qrow');
+    row.appendChild(mkEl('span', 'qlabel', '最近观看'));
+    rec.forEach((g) => {
+      const b = mkEl('button', 'qchip', String(g.name || g.videoTitle || '攻略').slice(0, 20));
+      b.type = 'button';
+      b.title = g.name || '';
+      b.addEventListener('click', () => {
+        closeHub();
+        if (g.id !== S.activeId) switchGuide(g.id);
+      });
+      row.appendChild(b);
+    });
+    box.appendChild(row);
+  }
+  box.hidden = !box.children.length;
+}
+
+function hubStatus(text, isError) {
+  const el = $('#hubStatus');
+  if (!el) return;
+  el.textContent = text || '';
+  el.classList.toggle('error', !!isError);
+}
+
+function hubNote(text) {
+  const el = $('#hubNote');
+  if (!el) return;
+  if (text) { el.textContent = text; el.hidden = false; }
+  else { el.textContent = ''; el.hidden = true; }
+}
+
+function scrollHubTop() {
+  const body = $('.hub-body');
+  if (body) body.scrollTop = 0;
+}
+
+function openHub() {
+  if (hub.view === 'up' && !hub.user) hub.view = 'search';
+  if (hub.view === 'collection' && !hub.collection) hub.view = 'search';
+  const d = $('#dlgHub');
+  if (hub.view === 'search') $('#hubQuery').value = hub.query || '';
+  renderHub();
+  if (!d.open) d.showModal();
+  if (hub.view === 'search') setTimeout(() => { if (hub.view === 'search') $('#hubQuery').focus(); }, 60);
+}
+
+function closeHub() {
+  const d = $('#dlgHub');
+  if (d.open) d.close();
+}
+
+function hubBack() {
+  if (hub.view === 'collection') {
+    hub.view = 'up';
+    hub.collection = null;
+    renderHub();
+    scrollHubTop();
+  } else if (hub.view === 'up') {
+    hub.view = 'search';
+    $('#hubQuery').value = hub.query || '';
+    renderHub();
+    scrollHubTop();
+  }
+}
+
+function makeUserCard(u) {
+  const card = mkEl('button', 'hub-user');
+  card.type = 'button';
+  const img = mkImg(u.face, 'hub-avatar', '');
+  const main = mkEl('div', 'hub-user-main');
+  main.appendChild(mkEl('div', 'hub-user-name', u.name || ''));
+  main.appendChild(mkEl('div', 'hub-user-meta', fmtCount(u.fans) + ' 粉丝 · ' + fmtCount(u.videos) + ' 视频'));
+  if (u.sign) main.appendChild(mkEl('div', 'hub-user-sign', u.sign));
+  card.appendChild(img);
+  card.appendChild(main);
+  const fol = mkEl('span', 'hub-follow' + (isFollowedUp(u.mid) ? ' on' : ''), isFollowedUp(u.mid) ? '已关注' : '＋关注');
+  fol.title = '关注/取消关注（本地保存，无需登录 B 站）';
+  fol.addEventListener('click', (e) => { e.stopPropagation(); toggleFollowUp(u); });
+  card.appendChild(fol);
+  card.appendChild(mkEl('span', 'hub-go', '查看'));
+  card.addEventListener('click', () => openUp(u));
+  return card;
+}
+
+function makeVideoCard(v) {
+  const card = mkEl('button', 'hub-card');
+  card.type = 'button';
+  const img = mkImg(v.cover, 'hub-cover', '');
+  const main = mkEl('div', 'hub-video-main');
+  main.appendChild(mkEl('div', 'hub-video-title', v.title || '(无标题)'));
+  const meta = [];
+  if (v.duration) meta.push(fmtTime(v.duration));
+  if (v.play) meta.push(fmtCount(v.play) + ' 播放');
+  if (v.pubdate) meta.push(fmtDate(v.pubdate));
+  if (meta.length) main.appendChild(mkEl('div', 'hub-video-meta', meta.join(' · ')));
+  if (v.author) main.appendChild(mkEl('div', 'hub-video-author', 'UP：' + v.author));
+  card.appendChild(img);
+  card.appendChild(main);
+  card.addEventListener('click', () => hubOpenVideo(v.bvid, 1));
+  return card;
+}
+
+function makeSeasonCard(item) {
+  const card = mkEl('button', 'hub-season');
+  card.type = 'button';
+  const img = mkImg(item.cover, 'hub-cover', '');
+  const main = mkEl('div', 'hub-video-main');
+  main.appendChild(mkEl('div', 'hub-video-title', item.title || ''));
+  const kindName = item.kind === 'series' ? '列表' : '合集';
+  main.appendChild(mkEl('div', 'hub-video-meta', kindName + ' · ' + (item.total || 0) + ' 集'));
+  if (item.description) main.appendChild(mkEl('div', 'hub-season-desc', item.description));
+  card.appendChild(img);
+  card.appendChild(main);
+  card.addEventListener('click', () => openCollection(item.kind === 'series' ? 'series' : 'season', item));
+  return card;
+}
+
+function renderHubResults() {
+  const box = $('#hubResults');
+  const moreWrap = $('#hubMoreWrap');
+  box.innerHTML = '';
+  moreWrap.hidden = true;
+  let more = false;
+
+  if (hub.view === 'search') {
+    const st = hub.search;
+    if (!st.loading && !st.items.length && !st.error) {
+      box.appendChild(mkEl('div', 'hub-empty', st.page ? '没有找到结果' : (hub.query ? '没有找到结果' : '输入关键词后搜索')));
+    }
+    for (const item of st.items) {
+      box.appendChild(hub.tab === 'user' ? makeUserCard(item) : makeVideoCard(item));
+    }
+    more = !st.loading && !st.error && st.page > 0 && st.page < st.totalPages;
+  } else if (hub.view === 'up') {
+    if (hub.upTab === 'videos') {
+      const st = hub.videos;
+      if (st.loading && !st.items.length) box.appendChild(mkEl('div', 'hub-empty', '加载中…'));
+      if (st.loaded && !st.loading && !st.items.length && !st.error) box.appendChild(mkEl('div', 'hub-empty', '没有取到投稿视频'));
+      for (const item of st.items) box.appendChild(makeVideoCard(item));
+      more = !st.loading && !st.error && st.loaded && st.page > 0 && st.page < st.totalPages;
+    } else {
+      const st = hub.seasons;
+      if (st.loading && !st.seasons.length && !st.series.length) box.appendChild(mkEl('div', 'hub-empty', '加载中…'));
+      if (st.loaded && !st.loading && !st.seasons.length && !st.series.length && !st.error) {
+        box.appendChild(mkEl('div', 'hub-empty', '这个 UP 没有合集或列表'));
+      }
+      if (st.seasons.length) {
+        box.appendChild(mkEl('div', 'hub-subhead', '合集'));
+        st.seasons.forEach((s) => box.appendChild(makeSeasonCard(s)));
+      }
+      if (st.series.length) {
+        box.appendChild(mkEl('div', 'hub-subhead', '列表 / 系列'));
+        st.series.forEach((s) => box.appendChild(makeSeasonCard(s)));
+      }
+      more = !st.loading && !st.error && st.loaded && st.page > 0 && st.page < st.totalPages;
+    }
+  } else if (hub.view === 'collection') {
+    const c = hub.collection;
+    if (!c) return;
+    if (c.loading && !c.items.length) box.appendChild(mkEl('div', 'hub-empty', '加载中…'));
+    if (!c.loading && c.page > 0 && !c.items.length && !c.error) box.appendChild(mkEl('div', 'hub-empty', '合集里没有视频'));
+    c.items.forEach((item) => box.appendChild(makeVideoCard(item)));
+    more = !c.loading && !c.error && c.page > 0 && c.page < c.totalPages;
+  }
+  if (more) moreWrap.hidden = false;
+}
+
+function renderHub() {
+  const searchView = hub.view === 'search';
+  const upView = hub.view === 'up';
+  const collView = hub.view === 'collection';
+  $('#hubSearchBox').hidden = !searchView;
+  $('#hubUpBox').hidden = !upView;
+  $('#hubBack').hidden = searchView;
+
+  const titleEl = $('#hubTitle');
+  if (searchView) titleEl.textContent = 'B 站发现';
+  else if (upView) titleEl.textContent = (hub.user && hub.user.name) || 'UP 主';
+  else if (collView) titleEl.textContent = (hub.collection && hub.collection.title) || '合集';
+
+  const head = $('#hubUserHead');
+  head.innerHTML = '';
+  if (upView && hub.user) {
+    head.hidden = false;
+    head.appendChild(mkImg(hub.user.face, 'hub-avatar', ''));
+    const main = mkEl('div', 'hub-user-main');
+    main.appendChild(mkEl('div', 'hub-user-name', hub.user.name || ''));
+    main.appendChild(mkEl('div', 'hub-user-meta', fmtCount(hub.user.fans) + ' 粉丝 · ' + fmtCount(hub.user.videos) + ' 视频'));
+    if (hub.user.sign) main.appendChild(mkEl('div', 'hub-user-sign', hub.user.sign));
+    head.appendChild(main);
+    const followBtn = mkEl('button', 'mini', isFollowedUp(hub.user.mid) ? '已关注' : '＋ 关注');
+    followBtn.type = 'button';
+    followBtn.title = '关注/取消关注（本地保存，无需登录 B 站）';
+    followBtn.addEventListener('click', () => toggleFollowUp(hub.user));
+    head.appendChild(followBtn);
+  } else {
+    head.hidden = true;
+  }
+
+  $$('#hubTabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === hub.tab));
+  $$('#hubUpTabs button').forEach((b) => b.classList.toggle('on', b.dataset.uptab === hub.upTab));
+
+  const qi = $('#hubQuery');
+  if (searchView) {
+    qi.placeholder = hub.tab === 'user'
+      ? '输入 UP 主名字，比如：python懒人智能'
+      : '输入关键词，比如：原神 宝箱 攻略';
+  }
+  const searchBtn = $('#hubSearch');
+  if (searchBtn) searchBtn.disabled = !!hub.search.loading;
+
+  if (searchView) {
+    hubNote('');
+    renderHubQuick();
+    hubStatus(hub.search.loading ? '搜索中…' : (hub.search.error || ''), !hub.search.loading && !!hub.search.error);
+  } else if (upView) {
+    hubNote(hub.upTab === 'videos' && hub.videos.fallback ? hub.videos.message : '');
+    const busy = hub.upTab === 'videos' ? hub.videos.loading : hub.seasons.loading;
+    const err = hub.upTab === 'videos' ? hub.videos.error : hub.seasons.error;
+    hubStatus(busy ? '加载中…' : (err || ''), !busy && !!err);
+  } else if (collView) {
+    hubNote('');
+    const c = hub.collection;
+    hubStatus(c && c.loading ? '加载中…' : ((c && c.error) || ''), !!(c && !c.loading && c.error));
+  }
+  renderHubResults();
+}
+
+async function doHubSearch(page) {
+  const st = hub.search;
+  const q = (hub.query || '').trim();
+  if (!q) { st.error = '先输入搜索词'; renderHub(); return; }
+  if (st.loading) return;
+  st.loading = true;
+  st.error = '';
+  if (page === 1) {
+    st.items = [];
+    st.page = 0;
+    st.totalPages = 0;
+    st.total = 0;
+  }
+  renderHub();
+  try {
+    const data = await apiJson('/api/search?type=' + encodeURIComponent(hub.tab) +
+      '&q=' + encodeURIComponent(q) + '&page=' + page);
+    if (page === 1) saveSearchHistory(q, hub.tab);
+    if (page === 1) st.items = data.items || [];
+    else st.items = st.items.concat(data.items || []);
+    st.page = data.page || page;
+    st.totalPages = data.totalPages || 0;
+    st.total = data.total || 0;
+  } catch (e) {
+    st.error = e.message || '搜索失败';
+  }
+  st.loading = false;
+  if (hub.view === 'search') renderHub();
+}
+
+function openUp(user) {
+  if (!user || !user.mid) return;
+  hub.user = user;
+  hub.view = 'up';
+  hub.upTab = 'videos';
+  hub.videos = { loading: false, items: [], page: 0, totalPages: 0, total: 0, loaded: false, fallback: false, message: '', error: '' };
+  hub.seasons = { loading: false, seasons: [], series: [], page: 0, totalPages: 0, loaded: false, error: '' };
+  renderHub();
+  scrollHubTop();
+  loadUpVideos(1);
+  loadUpSeasons(1);
+}
+
+async function loadUpVideos(page) {
+  if (!hub.user || hub.videos.loading) return;
+  const user = hub.user;
+  const st = hub.videos;
+  st.loading = true;
+  st.error = '';
+  renderHub();
+  try {
+    const data = await apiJson('/api/up?mid=' + encodeURIComponent(user.mid) +
+      '&page=' + page + '&uname=' + encodeURIComponent(user.name || ''));
+    if (page === 1) st.items = data.items || [];
+    else st.items = st.items.concat(data.items || []);
+    st.page = data.page || page;
+    st.totalPages = data.totalPages || 0;
+    st.total = data.total || 0;
+    st.fallback = !!data.fallback;
+    st.message = data.message || '';
+    st.loaded = true;
+  } catch (e) {
+    st.error = e.message || '加载投稿失败';
+    st.loaded = true;
+  }
+  st.loading = false;
+  if (hub.view === 'up') renderHub();
+}
+
+async function loadUpSeasons(page) {
+  if (!hub.user || hub.seasons.loading) return;
+  const user = hub.user;
+  const st = hub.seasons;
+  st.loading = true;
+  st.error = '';
+  renderHub();
+  try {
+    const data = await apiJson('/api/seasons?mid=' + encodeURIComponent(user.mid) + '&page=' + page);
+    if (page === 1) {
+      st.seasons = data.seasons || [];
+      st.series = data.series || [];
+    } else {
+      st.seasons = st.seasons.concat(data.seasons || []);
+      st.series = st.series.concat(data.series || []);
+    }
+    st.page = data.page || page;
+    st.totalPages = data.totalPages || 0;
+    st.loaded = true;
+  } catch (e) {
+    st.error = e.message || '加载合集失败';
+    st.loaded = true;
+  }
+  st.loading = false;
+  if (hub.view === 'up') renderHub();
+}
+
+function openCollection(kind, item) {
+  if (!item || !item.id) return;
+  hub.collection = {
+    kind: kind === 'series' ? 'series' : 'season',
+    id: item.id,
+    mid: item.mid || (hub.user && hub.user.mid),
+    title: item.title || '',
+    items: [],
+    page: 0,
+    totalPages: 1,
+    total: item.total || 0,
+    loading: false,
+    error: ''
+  };
+  hub.view = 'collection';
+  renderHub();
+  scrollHubTop();
+  loadCollection(1);
+}
+
+async function loadCollection(page) {
+  const c = hub.collection;
+  if (!c || c.loading) return;
+  c.loading = true;
+  c.error = '';
+  renderHub();
+  try {
+    const data = await apiJson('/api/collection?mid=' + encodeURIComponent(c.mid) +
+      '&kind=' + c.kind + '&id=' + encodeURIComponent(c.id) + '&page=' + page);
+    if (page === 1) c.items = data.items || [];
+    else c.items = c.items.concat(data.items || []);
+    c.page = data.page || page;
+    c.totalPages = data.totalPages || 1;
+    c.total = data.total || c.total;
+  } catch (e) {
+    c.error = e.message || '加载合集失败';
+  }
+  c.loading = false;
+  if (hub.view === 'collection') renderHub();
+}
+
+async function hubOpenVideo(bvid, page) {
+  if (!bvid || hub.loadingVideo) return;
+  page = Math.max(1, parseInt(page, 10) || 1);
+  hub.loadingVideo = true;
+  stopWatch();
+  hideWatchBar();
+  hubStatus('正在读取视频与自动宝箱节点…');
+  try {
+    const meta = await apiJson('/api/video?bvid=' + encodeURIComponent(bvid));
+    if (!meta.bvid) meta.bvid = bvid;
+    const pg = pageInfo(meta, page);
+    let nodeResp = null;
+    if (pg.cid) {
+      try {
+        nodeResp = await apiJson('/api/nodes?bvid=' + encodeURIComponent(meta.bvid) +
+          '&cid=' + encodeURIComponent(pg.cid) + '&page=' + pg.page);
+      } catch (e) { nodeResp = null; }
+    }
+    const before = S.guides.find((x) => x.bvid === meta.bvid && (Number(x.page) || 1) === pg.page);
+    const hadSteps = !!(before && before.steps && before.steps.length);
+    rememberPlayTime();
+    const g = ensureVideoGuide(meta, pg.page, pg.cid || meta.cid, nodeResp);
+    S.activeId = g.id;
+    save();
+    applyStage();
+    renderAll();
+    hub.loadingVideo = false;
+    closeHub();
+    if (hadSteps) toast('已切换到已有攻略：' + String(g.name || '').slice(0, 26));
+    else if (g.steps.length) toast('已载入：' + String(g.name || '').slice(0, 26) + '；自动节点 ' + g.steps.length + ' 个');
+    else {
+      const hint = (nodeResp && nodeResp.hint) ? String(nodeResp.hint).slice(0, 100) : '没抓到宝箱节点';
+      toast('已载入：' + String(g.name || '').slice(0, 26) + '；' + hint);
+    }
+  } catch (e) {
+    hub.loadingVideo = false;
+    hubStatus('载入失败：' + e.message, true);
+  }
+}
+
+function hubMore() {
+  if (hub.view === 'search') {
+    const st = hub.search;
+    if (!st.loading && !st.error && st.page > 0 && st.page < st.totalPages) doHubSearch(st.page + 1);
+  } else if (hub.view === 'up') {
+    if (hub.upTab === 'videos') {
+      const st = hub.videos;
+      if (!st.loading && !st.error && st.page > 0 && st.page < st.totalPages) loadUpVideos(st.page + 1);
+    } else {
+      const st = hub.seasons;
+      if (!st.loading && !st.error && st.page > 0 && st.page < st.totalPages) loadUpSeasons(st.page + 1);
+    }
+  } else if (hub.view === 'collection') {
+    const c = hub.collection;
+    if (c && !c.loading && !c.error && c.page > 0 && c.page < c.totalPages) loadCollection(c.page + 1);
+  }
+}
+
+/* ---------- 置顶小窗（Document Picture-in-Picture，视频+步骤+智能跟播） ---------- */
+const PIP_HTML = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>跟跑助手 · 小窗</title><style>
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{background:#05070d;color:#eaf6ff;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:8px 9px;display:flex;flex-direction:column;gap:6px;overflow:hidden}
+.top{display:flex;align-items:center;gap:8px;font:11px/1.4 ui-monospace,Menlo,monospace;color:#8fa6bd;flex:none}
+.top b{color:#00eaff;font-size:12px}
+.top .grow{flex:1}.top .done{color:#46f3ab}
+.videowrap{position:relative;flex:1;min-height:110px;border-radius:9px;overflow:hidden;background:#000;display:flex;align-items:center;justify-content:center}
+.videowrap>#vid{width:100%;height:100%;background:#000;object-fit:contain;display:block}
+body.novideo #vid{display:none!important}
+#pnovideo{display:none;position:absolute;inset:0;align-items:center;justify-content:center;padding:12px;text-align:center;color:#8fa6bd;font-size:12px;line-height:1.5;background:#060b14}
+body.novideo #pnovideo{display:flex}
+.info{display:flex;gap:8px;align-items:flex-start;flex:none}
+#pcompass{width:40px;height:40px;flex:none;opacity:.9}#pcompass svg{width:100%;height:100%}
+.txt{min-width:0;flex:1}
+#ptitle{font-size:13.5px;font-weight:700;line-height:1.35;word-break:break-word;max-height:2.7em;overflow:hidden}
+#pnote{font-size:10.5px;color:#8fa6bd;line-height:1.4;margin-top:2px;max-height:2.8em;overflow:hidden}
+#pnext{font-size:10px;color:#eaff00;border-top:1px solid rgba(0,234,255,.14);padding-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
+.controls{display:flex;gap:6px;align-items:center;flex-wrap:wrap;flex:none}
+.pbtn{appearance:none;border:1px solid rgba(0,234,255,.24);background:rgba(10,18,32,.85);color:#eaf6ff;border-radius:8px;min-height:30px;padding:0 9px;font:600 12px/1 system-ui,-apple-system,"PingFang SC",sans-serif;cursor:pointer}
+.pbtn:hover{border-color:rgba(0,234,255,.5)}
+#pplay,#pprev,#pnextBtn{min-width:34px;padding:0 7px}
+#psmart{margin-left:auto;background:linear-gradient(180deg,#ffd34d,#ffae00);color:#17130a;border:2px solid #1d1608;border-radius:7px;min-height:32px;padding:0 12px;font-weight:900;letter-spacing:.02em;box-shadow:0 2px 0 #7a4d00,0 0 14px rgba(255,174,0,.25)}
+#psmart.on{background:linear-gradient(180deg,#fff08a,#ffc21a);box-shadow:0 2px 0 #7a4d00,0 0 20px rgba(255,200,40,.55)}
+#psmart:active{transform:translateY(1px);box-shadow:0 1px 0 #7a4d00}
+#pmsg{font-size:10px;line-height:1.35;color:#8fa6bd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none;min-height:1.35em}
+</style></head><body>
+<div class="top"><b id="pidx">–</b><span id="ptime"></span><span class="grow"></span><span id="pdir"></span><span class="done" id="pdone"></span></div>
+<div class="videowrap" id="pvideoholder"><div id="pnovideo">当前是 B 站播放器模式，视频无法放进小窗；请用内部播放或本地视频。</div></div>
+<div class="info"><div id="pcompass"></div><div class="txt"><div id="ptitle"></div><div id="pnote"></div></div></div>
+<div id="pnext"></div>
+<div class="controls"><button type="button" class="pbtn" id="pprev" title="上一步">◀</button><button type="button" class="pbtn" id="pplay" title="播放/暂停">▶</button><button type="button" class="pbtn" id="pnextBtn" title="下一步">▶▶</button><button type="button" class="pbtn" id="psmart" title="智能跟播：跟随暂停 + 屏幕识别自动续播">智能跟播</button></div>
+<div id="pmsg"></div>
+</body></html>`;
+
+function floatSupported() {
+  return typeof window.documentPictureInPicture !== 'undefined';
+}
+
+function syncFloatButtons() {
+  const open = !!(docPip && !docPip.closed);
+  const b = $('#btnFloat');
+  if (b) b.textContent = open ? '收起小窗' : '小窗';
+  const m = $('#btnMenuFloat');
+  if (m) m.textContent = open ? '收起小窗' : '小窗（置顶视频攻略）';
+  const c = $('#btnFloatCompact');
+  if (c) c.textContent = open ? '收起小窗' : '小窗';
+}
+
+function moveVideoBack() {
+  const stage = $('#stage');
+  if (stage && vidEl && vidEl.parentNode !== stage) {
+    stage.insertBefore(vidEl, stage.firstChild);
+  }
+  const ph = $('#stageInPip');
+  if (ph) ph.hidden = true;
+}
+
+function updatePipVideoVisibility() {
+  const holderOK = !!(docPip && !docPip.closed && vidEl && vidEl.parentNode &&
+    vidEl.parentNode.id === 'pvideoholder');
+  const g = activeGuide();
+  const native = !!(g && isNativeMode(mediaMode(g)));
+  const ph = $('#stageInPip');
+  if (ph) ph.hidden = !(holderOK && native);
+  if (docPip && !docPip.closed) {
+    try { docPip.document.body.classList.toggle('novideo', !(holderOK && native)); }
+    catch (e) { /* ignore */ }
+  }
+}
+
+function wirePipControls(w) {
+  const d = w.document;
+  const on = (id, fn) => { const el = d.getElementById(id); if (el) el.addEventListener('click', fn); };
+  on('pprev', () => { const g = activeGuide(); if (g) selectStep(g.current - 1, true); });
+  on('pplay', togglePlay);
+  on('pnextBtn', () => { const g = activeGuide(); if (g) selectStep(g.current + 1, true); });
+  on('psmart', toggleSmartFollow);
+}
+
+function isSmartOn() {
+  return !!(S.ui.autoPause && S.ui.watch);
+}
+
+function setPipMessage(text) {
+  if (!docPip || docPip.closed) return;
+  try {
+    const el = docPip.document.getElementById('pmsg');
+    if (el) el.textContent = text || '';
+  } catch (e) { /* ignore */ }
+}
+
+async function setSmartFollow(want) {
+  if (smartBusy) return;
+  smartBusy = true;
+  try {
+    if (want) {
+      try {
+        const av = await apiJson('/api/watch/available');
+        if (!av.available) {
+          const why = av.reason || '检测环境未就绪';
+          setPipMessage('智能跟播不可用：' + why);
+          toast('智能跟播不可用：' + why);
+          return;
+        }
+      } catch (e) {
+        setPipMessage('智能跟播不可用：' + e.message);
+        toast('智能跟播不可用：' + e.message);
+        return;
+      }
+    }
+    S.ui.autoPause = !!want;
+    S.ui.watch = !!want;
+    save();
+    $('#autoPause').checked = S.ui.autoPause;
+    $('#watchDetect').checked = S.ui.watch;
+    if (want) {
+      nextBoundary = computeNextBoundary(vidEl.currentTime || 0);
+      if (!$('#watchBar').hidden && vidEl.paused && !watchSession) startWatch();
+    } else {
+      stopWatch();
+      hideWatchBar();
+    }
+    updateDocPip();
+  } finally {
+    smartBusy = false;
+  }
+}
+
+async function toggleSmartFollow() {
+  await setSmartFollow(!isSmartOn());
+}
+
+async function toggleStepWindow() {
+  if (!floatSupported()) { toast('这个浏览器不支持置顶小窗（需要桌面 Chrome/Edge 116+）'); return; }
+  if (docPip && !docPip.closed) {
+    moveVideoBack();
+    try { docPip.close(); } catch (e) { /* ignore */ }
+    docPip = null;
+    syncFloatButtons();
+    updatePipVideoVisibility();
+    return;
+  }
+  try {
+    const wasPlaying = !vidEl.paused;
+    const w = await window.documentPictureInPicture.requestWindow({ width: 500, height: 430 });
+    docPip = w;
+    const doc = w.document;
+    doc.open();
+    doc.write(PIP_HTML);
+    doc.close();
+    const holder = doc.getElementById('pvideoholder');
+    if (holder && vidEl) {
+      holder.insertBefore(vidEl, holder.firstChild);
+      if (wasPlaying) {
+        const p = vidEl.play();
+        if (p && p.catch) p.catch(() => {});
+      }
+    }
+    wirePipControls(w);
+    w.addEventListener('pagehide', () => {
+      moveVideoBack();
+      if (docPip === w) docPip = null;
+      syncFloatButtons();
+      updatePipVideoVisibility();
+    });
+    syncFloatButtons();
+    updatePipVideoVisibility();
+    updateDocPip();
+  } catch (e) {
+    moveVideoBack();
+    docPip = null;
+    syncFloatButtons();
+    updatePipVideoVisibility();
+    toast('小窗打开失败');
+  }
+}
+
+function updateDocPip() {
+  if (!docPip) return;
+  let d;
+  try {
+    if (docPip.closed) { docPip = null; syncFloatButtons(); return; }
+    d = docPip.document;
+  } catch (e) { docPip = null; syncFloatButtons(); return; }
+  const set = (id, text) => { const el = d.getElementById(id); if (el) el.textContent = text; };
+  const smart = d.getElementById('psmart');
+  if (smart) {
+    const on = isSmartOn();
+    smart.classList.toggle('on', on);
+    smart.title = on ? '智能跟播已开启，点击关闭' : '智能跟播已关闭，点击开启';
+  }
+  const pplay = d.getElementById('pplay');
+  if (pplay) pplay.textContent = vidEl.paused ? '▶' : '⏸';
+  const pmsg = d.getElementById('pmsg');
+  if (pmsg) {
+    if (!isSmartOn()) pmsg.textContent = '智能跟播关闭：点橙色按钮开启';
+    else if (watchSession) pmsg.textContent = '智能跟播检测中：完成收集后自动继续';
+    else pmsg.textContent = '智能跟播已开：到节点先暂停，识别到完成提示后继续';
+  }
+  const g = activeGuide();
+  if (!g) {
+    set('pidx', '–'); set('ptime', ''); set('pdir', ''); set('pdone', '');
+    set('ptitle', '还没有攻略'); set('pnote', ''); set('pnext', '');
+    const c = d.getElementById('pcompass'); if (c) c.innerHTML = compassSVG(null);
+    return;
+  }
+  const n = g.steps.length;
+  const st = g.steps[g.current] || null;
+  set('pidx', n ? `${g.current + 1}/${n}` : '–');
+  set('pdone', n ? `✓ ${g.steps.filter((s) => s.done).length}/${n}` : '');
+  if (!st) {
+    set('ptime', ''); set('pdir', ''); set('ptitle', '还没有步骤'); set('pnote', ''); set('pnext', '');
+    const c = d.getElementById('pcompass'); if (c) c.innerHTML = compassSVG(null);
+    return;
+  }
+  const info = detectDir(st);
+  set('ptime', st.t == null ? '' : fmtTime(st.t));
+  set('pdir', info ? info.label : '');
+  set('ptitle', st.title || '(未命名步骤)');
+  set('pnote', st.note || '');
+  const c = d.getElementById('pcompass'); if (c) c.innerHTML = compassSVG(info);
+  const nx = g.steps[g.current + 1];
+  set('pnext', nx ? '下一步：' + (nx.title || '') : '最后一步');
+}
+
+/* ---------- 其他 ---------- */
+function toast(msg) {
+  const el = $('#toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('已复制链接');
+  } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); toast('已复制链接'); }
+    catch (_) { toast('复制失败'); }
+    ta.remove();
+  }
+}
+
+/* ---------- 事件 ---------- */
+function bind() {
+  $('#guideSel').addEventListener('change', (e) => switchGuide(e.target.value));
+  $('#btnNew').addEventListener('click', openGuideDialog);
+  $('#btnHub').addEventListener('click', openHub);
+  $('#btnHubEmpty').addEventListener('click', openHub);
+  $('#btnMenu').addEventListener('click', openMenu);
+  $('#btnCompact').addEventListener('click', toggleCompact);
+  $('#btnExitCompact').addEventListener('click', () => setCompact(false));
+  $('#btnFloatCompact').addEventListener('click', toggleStepWindow);
+  $('#btnPrev').addEventListener('click', () => { const g = activeGuide(); if (g) selectStep(g.current - 1, true); });
+  $('#btnNext').addEventListener('click', () => { const g = activeGuide(); if (g) selectStep(g.current + 1, true); });
+  $('#btnDone').addEventListener('click', () => { const g = activeGuide(); if (g) toggleDone(g.current); });
+  $('#btnAddStep').addEventListener('click', () => openStepDialog(-1));
+  $('#btnImportSteps').addEventListener('click', openImportDialog);
+  $('#btnAutoNodes').addEventListener('click', regenerateNodes);
+
+  $('#btnPickVideo').addEventListener('click', pickVideo);
+  $('#btnPickVideo2').addEventListener('click', pickVideo);
+  $('#btnPickVideo3').addEventListener('click', pickVideo);
+  $('#videoFile').addEventListener('change', onPickVideoFile);
+  $('#btnBili').addEventListener('click', openBiliDialog);
+  $('#btnBili2').addEventListener('click', openBiliDialog);
+  $('#btnSwapPlayer').addEventListener('click', () => {
+    const g = activeGuide();
+    if (!g) return;
+    const mode = mediaMode(g);
+    if (mode === 'stream') {
+      rememberPlayTime();
+      g.stream = false;
+      save();
+      applyStage();
+      renderAll();
+      toast('已切到 B 站播放器');
+    } else {
+      if (!g.cid) { toast('这条攻略还没有视频 cid，先点“自动节点”'); return; }
+      streamFailed.delete(g.id);
+      g.stream = true;
+      currentVideoSrc = '';
+      pendingSeek = Number.isFinite(g.playTime) ? Math.max(0, g.playTime) : 0;
+      save();
+      applyStage();
+      renderAll();
+      toast('正在用内部播放器');
+    }
+  });
+  $('#seasonSel').addEventListener('change', (e) => {
+    const g = activeGuide();
+    if (!g || !g.season) return;
+    if (navBusy) { renderPicker(); return; }
+    const idx = parseInt(e.target.value, 10);
+    const ep = g.season.episodes[idx];
+    if (ep) switchVideoRef(ep.bvid, ep.page || 1);
+  });
+  $('#pageSel').addEventListener('change', (e) => {
+    const g = activeGuide();
+    if (!g) return;
+    if (navBusy) { renderPicker(); return; }
+    const page = parseInt(e.target.value, 10) || 1;
+    switchVideoRef(g.bvid, page);
+  });
+
+  $('#btnBack').addEventListener('click', () => seekBy(-5));
+  $('#btnFwd').addEventListener('click', () => seekBy(5));
+  $('#btnPlay').addEventListener('click', togglePlay);
+  $('#btnSpeed').addEventListener('click', cycleSpeed);
+  $('#btnPip').addEventListener('click', requestPip);
+  $('#btnAlt').addEventListener('click', clearLocalVideo);
+  $('#btnCopyBili').addEventListener('click', () => {
+    const g = activeGuide();
+    if (g && (g.bvid || g.aid)) copyText(biliWeb(g));
+  });
+  $('#autoPause').addEventListener('change', (e) => {
+    S.ui.autoPause = e.target.checked;
+    save();
+    if (S.ui.autoPause) nextBoundary = computeNextBoundary(vidEl.currentTime || 0);
+    else { stopWatch(); hideWatchBar(); }
+    updateDocPip();
+  });
+  $('#watchDetect').addEventListener('change', onWatchDetectChange);
+  $('#autoNext').addEventListener('change', (e) => { S.ui.autoNext = e.target.checked; save(); });
+  $('#btnWatchContinue').addEventListener('click', manualWatchContinue);
+  $('#btnWatchCfg').addEventListener('click', openWatchSettings);
+
+  $('#btnFloat').addEventListener('click', toggleStepWindow);
+  $('#btnMenuFloat').addEventListener('click', () => { $('#dlgMenu').close(); toggleStepWindow(); });
+
+  $('#ngOk').addEventListener('click', createGuide);
+  $('#ngCancel').addEventListener('click', () => $('#dlgGuide').close());
+  $('#biliOk').addEventListener('click', saveBili);
+  $('#biliCancel').addEventListener('click', () => $('#dlgBili').close());
+  $('#stSave').addEventListener('click', saveStep);
+  $('#stCancel').addEventListener('click', () => $('#dlgStep').close());
+  $('#stDelete').addEventListener('click', deleteStepFromDialog);
+  $('#impOk').addEventListener('click', applyImport);
+  $('#impCancel').addEventListener('click', () => $('#dlgImport').close());
+  $('#btnHelp').addEventListener('click', () => { $('#dlgMenu').close(); openHelp(); });
+  $('#helpClose').addEventListener('click', () => $('#dlgHelp').close());
+  $('#menuClose').addEventListener('click', () => $('#dlgMenu').close());
+
+  $('#btnAddBili').addEventListener('click', () => { $('#dlgMenu').close(); openBiliDialog(); });
+  $('#btnRegenNodes').addEventListener('click', () => { $('#dlgMenu').close(); regenerateNodes(); });
+  $('#btnWatchSettings').addEventListener('click', () => { $('#dlgMenu').close(); openWatchSettings(); });
+  $('#btnHubMenu').addEventListener('click', () => { $('#dlgMenu').close(); openHub(); });
+  $('#btnMenuNew').addEventListener('click', () => { $('#dlgMenu').close(); openGuideDialog(); });
+  $('#btnMenuCompact').addEventListener('click', () => { $('#dlgMenu').close(); setCompact(true); });
+  $('#btnWake').addEventListener('click', toggleWake);
+  $('#btnExport').addEventListener('click', () => { $('#dlgMenu').close(); exportGuides(); });
+  $('#btnImport').addEventListener('click', () => { $('#dlgMenu').close(); $('#jsonFile').click(); });
+  $('#btnDeleteGuide').addEventListener('click', deleteCurrentGuide);
+  $('#jsonFile').addEventListener('change', importGuidesFile);
+  $('#watchSave').addEventListener('click', saveWatchSettings);
+  $('#watchCancel').addEventListener('click', () => $('#dlgWatch').close());
+
+  $('#hubClose').addEventListener('click', closeHub);
+  $('#hubManualNew').addEventListener('click', () => { closeHub(); openGuideDialog(); });
+  $('#hubBack').addEventListener('click', hubBack);
+  $('#hubMore').addEventListener('click', hubMore);
+  $$('#hubTabs button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.tab === 'video' ? 'video' : 'user';
+      if (hub.tab === tab) return;
+      hub.tab = tab;
+      hub.query = ($('#hubQuery').value || '').trim();
+      hub.search = { loading: false, items: [], page: 0, totalPages: 0, total: 0, error: '' };
+      if (hub.query) doHubSearch(1);
+      else renderHub();
+    });
+  });
+  $$('#hubUpTabs button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      hub.upTab = btn.dataset.uptab === 'seasons' ? 'seasons' : 'videos';
+      renderHub();
+      if (hub.user && hub.upTab === 'videos' && !hub.videos.loaded && !hub.videos.loading) loadUpVideos(1);
+      if (hub.user && hub.upTab === 'seasons' && !hub.seasons.loaded && !hub.seasons.loading) loadUpSeasons(1);
+    });
+  });
+  $('#hubSearch').addEventListener('click', () => {
+    hub.query = ($('#hubQuery').value || '').trim();
+    hub.search = { loading: false, items: [], page: 0, totalPages: 0, total: 0, error: '' };
+    doHubSearch(1);
+  });
+  $('#hubQuery').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!$('#hubSearch').disabled) $('#hubSearch').click();
+    }
+  });
+
+  const v = vidEl;
+  v.addEventListener('timeupdate', onTimeUpdate);
+  v.addEventListener('seeked', onSeeked);
+  v.addEventListener('loadedmetadata', onLoadedMetadata);
+  v.addEventListener('loadeddata', () => setStageLoading(false));
+  v.addEventListener('canplay', () => setStageLoading(false));
+  v.addEventListener('error', () => {
+    setStageLoading(false);
+    const g = activeGuide();
+    if (!g) return;
+    const mode = mediaMode(g);
+    if (mode === 'stream') {
+      streamFailed.add(g.id);
+      applyStage();
+      renderAll();
+      toast('内部播放失败，已退回 B 站播放器；可点“重试内部播放”');
+    } else if (mode === 'local') {
+      toast('本地视频加载失败');
+    }
+  });
+  v.addEventListener('play', () => {
+    $('#btnPlay').textContent = '⏸';
+    nextBoundary = computeNextBoundary(v.currentTime);
+    stopWatch();
+    hideWatchBar();
+    updateDocPip();
+    if (S.ui.wake) acquireWake();
+  });
+  v.addEventListener('pause', () => { $('#btnPlay').textContent = '▶'; updateDocPip(); });
+  v.addEventListener('ended', () => {
+    $('#btnPlay').textContent = '▶';
+    nextBoundary = null;
+    stopWatch();
+    hideWatchBar();
+    updateDocPip();
+    if (S.ui.autoNext && !autoAdvanceNext()) toast('已经是最后一个分P');
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const tgt = e.target;
+    if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT' || tgt.isContentEditable)) return;
+    if ($$('dialog').some((d) => d.open)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const g = activeGuide();
+    if (!g) return;
+    const native = isNativeMode(mediaMode(g));
+    if (e.code === 'Space' && native) { e.preventDefault(); togglePlay(); }
+    else if (e.key === 'ArrowLeft' && native) { e.preventDefault(); seekBy(-5); }
+    else if (e.key === 'ArrowRight' && native) { e.preventDefault(); seekBy(5); }
+    else if (e.key === 'n') { selectStep(g.current + 1, native); }
+    else if (e.key === 'p') { selectStep(g.current - 1, native); }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && S.ui.wake && !wakeSentinel) acquireWake();
+  });
+  window.addEventListener('pagehide', () => {
+    rememberPlayTime();
+    stopWatch();
+  });
+
+  $$('dialog').forEach((d) => {
+    d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  });
+}
+
+/* ---------- 启动 ---------- */
+function init() {
+  document.body.classList.toggle('compact', !!S.ui.compact);
+  const auto = $('#autoPause');
+  auto.checked = !!S.ui.autoPause;
+  const autoNextBox = $('#autoNext');
+  if (autoNextBox) autoNextBox.checked = S.ui.autoNext !== false;
+  $('#watchDetect').checked = !!S.ui.watch;
+  setWakeLabel();
+  const pipSupported = 'pictureInPictureEnabled' in document && document.pictureInPictureEnabled &&
+    typeof vidEl.requestPictureInPicture === 'function';
+  if (!pipSupported) $('#btnPip').hidden = true;
+  if (!floatSupported()) {
+    $('#btnFloat').hidden = true;
+    $('#btnMenuFloat').hidden = true;
+    $('#btnFloatCompact').hidden = true;
+  } else {
+    $('#btnFloat').hidden = false;
+    $('#btnMenuFloat').hidden = false;
+    $('#btnFloatCompact').hidden = false;
+  }
+  bind();
+  renderAll();
+  if (S.ui.wake) acquireWake();
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
+}
+
+window.GUIDERUN = { parseSteps, parseTime, parseBili, detectDir, fmtTime, compassSVG, sortSteps, validDir };
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+else init();
+})();
+</script>
+</body>
+</html>

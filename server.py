@@ -1,0 +1,1643 @@
+#!/usr/bin/env python3
+"""GuideRun local server.
+
+Serves the static PWA and a small Bilibili bridge:
+  /api/search      search UP owners or videos
+  /api/up          UP owner's submitted videos (WBI + browser fingerprint)
+  /api/seasons     UP owner's collections and series
+  /api/collection  items in one collection (season) or series
+  /api/video       video metadata + pages + collection
+  /api/nodes       auto chest nodes from description + danmaku + subtitles
+  /api/play        same-origin MP4 stream proxy with Range support
+  /api/watch/*     local ADB screenshot + OCR collection detector
+
+Everything runs on the local machine. No upload of user data.
+"""
+import os
+import re
+import sys
+import json
+import time
+import math
+import html as htmlmod
+import hashlib
+import hmac
+import threading
+import traceback
+import urllib.parse
+import subprocess
+import shutil
+import tempfile
+import io
+import uuid
+
+import requests
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+
+try:
+    from PIL import Image, ImageOps
+except Exception:  # watch features report unavailable, the rest still works
+    Image = None
+    ImageOps = None
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+HOST = os.environ.get('HOST', '127.0.0.1')
+PORT = int(os.environ.get('PORT', '8765'))
+
+UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
+BASE_HEADERS = {
+    'User-Agent': UA,
+    'Referer': 'https://www.bilibili.com/',
+    'Origin': 'https://www.bilibili.com',
+    'Accept': 'application/json, text/plain, */*',
+    'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+}
+VIDEO_HEADERS = {
+    'User-Agent': UA,
+    'Referer': 'https://www.bilibili.com/',
+    'Accept': '*/*',
+    'Accept-Encoding': 'identity',
+}
+API = 'https://api.bilibili.com'
+SPI_URL = API + '/x/frontend/finger/spi'
+NAV_URL = API + '/x/web-interface/nav'
+SEARCH_URL = API + '/x/web-interface/search/type'
+VIEW_URL = API + '/x/web-interface/view'
+SPACE_URL = API + '/x/space/wbi/arc/search'
+SEASONS_URL = API + '/x/polymer/web-space/seasons_series_list'
+SEASON_ARCHIVES_URL = API + '/x/polymer/web-space/seasons_archives_list'
+SERIES_ARCHIVES_URL = API + '/x/series/archives'
+PLAYURL_URL = API + '/x/player/playurl'
+PLAYER_V2_URL = API + '/x/player/v2'
+DM_XML_URL = API + '/x/v1/dm/list.so'
+DM_XML_ALT = 'https://comment.bilibili.com/{cid}.xml'
+TICKET_URL = API + '/bapis/bilibili.api.ticket.v1.Ticket/GenWebTicket'
+
+WBI_TAB = [46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
+           27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13,
+           37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4,
+           22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52]
+
+CHEST_RE = re.compile(r'宝箱|箱子|开箱|藏宝|地灵龛|灵龛')
+DM_NEG_RE = re.compile(r'没有宝箱|没宝箱|没找到|找不到|哪有宝箱|宝箱在哪|为什么|为啥|怎么没|假的|不是宝箱|[?？]')
+# 弹幕精度过滤：只留“点位播报”型弹幕，闲聊/情绪/第一人称一律丢弃
+DM_QUESTION_RE = re.compile(r'[?？]|为什么|为啥|怎么|哪有|在哪|有没有|吗|呢')
+DM_CHATTER_RE = re.compile(r'我|你|他|她|俺|咱|萌新|新手|老手|级|终于|居然|竟然|希望|惭愧|感谢|谢谢|哈哈|笑死|卧槽|哇|好家伙|大佬|前来|打卡|补漏|收藏|三连|投币|点赞|加油|支持|爱了|哭了|泪目|震惊|新手村')
+DM_PLACE_RE = re.compile(r'这里|这儿|这有|这藏|左边|右边|左侧|右侧|上面|下面|底下|楼上|楼下|旁边|角落|屋顶|水下|水里|树下|墙边|洞口|山顶|传送点|坐标|石堆|石头|机关|解谜|挑战|正前方|前方|后方|门口|屋内')
+DM_ACTION_RE = re.compile(r'打开|开启|开了|拿到|捡起|捡|挖出|挖|击败|打完|解锁|触发')
+CONF_MIN = 0.6
+COMMENT_URL = API + '/x/v2/reply/main'
+# 字幕里的“废话句”：拿完之后 / 开场白 / 片尾总结，不出节点
+SUB_NOISE_RE = re.compile(r'拿完|开完|开启完|拾取完|收完|完之后|正式开始|全收集|大家好|欢迎|本期|这期|这一片的宝箱')
+TIMESTAMP_RE = re.compile(r'(?<!\d)(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?!\d)')
+TAG_RE = re.compile(r'<[^>]+>')
+
+# Browser fingerprint values for Bilibili's space API.
+DM_IMG_LIST = '[]'
+DM_IMG_STR = 'V2ViR0wgMS4wIChPcGVuR0wgRVMgMi4wIENocm9tZSkgQ2hyb21lLTEyMC4wLjAuMCBTYWZhcmkvNTM3LjM2'
+DM_COVER_IMG_STR = ('QU5HTEUgKEludGVsLCBJbnRlbChSKSBVSEQgR3JhcGhpY3MgNjMwICgweDAwMDA5QkE4KSBEaXJlY3QzRDExIHZzXzVfMCBwc181XzAsIEQzRDExKUdvb2dsZSBJbmMuIChJbnRlbCEmcXVvdDs')
+DM_IMG_INTER = '{"ds":[],"wh":[0,0,0],"of":[0,0,0]}'
+
+STATIC_FILES = {
+    '/': ('index.html', 'text/html; charset=utf-8', False),
+    '/index.html': ('index.html', 'text/html; charset=utf-8', False),
+    '/manifest.json': ('manifest.json', 'application/json; charset=utf-8', False),
+    '/sw.js': ('sw.js', 'text/javascript; charset=utf-8', False),
+    '/icon-192.png': ('icon-192.png', 'image/png', True),
+    '/icon-512.png': ('icon-512.png', 'image/png', True),
+    '/README.md': ('README.md', 'text/markdown; charset=utf-8', False),
+}
+
+
+# ---------------------------------------------------------------- cache
+
+_cache = {}
+_cache_lock = threading.Lock()
+
+
+def cache_get(key):
+    now = time.time()
+    with _cache_lock:
+        item = _cache.get(key)
+        if item and item[0] > now:
+            return item[1]
+        if item:
+            _cache.pop(key, None)
+    return None
+
+
+def cache_set(key, value, ttl):
+    with _cache_lock:
+        _cache[key] = (time.time() + ttl, value)
+
+
+class BiliError(Exception):
+    def __init__(self, code, message):
+        self.code = code
+        self.message = message
+        super().__init__(message)
+
+
+# ---------------------------------------------------------------- identity / WBI
+
+_ident_lock = threading.Lock()
+_ident = {'buvid3': '', 'buvid4': '', 'b_nut': 0, 'ticket': '', 'ticket_exp': 0, 'ts': 0}
+_wbi_lock = threading.Lock()
+_wbi = {'key': '', 'ts': 0}
+_space_lock = threading.Lock()
+_space_last = [0.0]
+
+
+def ensure_identity():
+    with _ident_lock:
+        now = time.time()
+        if _ident['buvid3'] and now - _ident['ts'] < 6 * 3600:
+            return dict(_ident)
+        try:
+            r = requests.get(SPI_URL, headers=BASE_HEADERS, timeout=15)
+            j = r.json()
+            d = j.get('data') or {}
+            if d.get('b_3'):
+                _ident['buvid3'] = d.get('b_3')
+            if d.get('b_4'):
+                _ident['buvid4'] = d.get('b_4')
+            _ident['b_nut'] = int(now)
+            _ident['ts'] = now
+        except Exception:
+            pass
+        # Generate a bili_ticket; failures are non-fatal.
+        if not _ident['ticket'] or now >= _ident['ticket_exp'] - 300:
+            try:
+                ts = int(now)
+                hexsign = hmac.new(b'XgwSnGZ1p', ('ts%d' % ts).encode(), hashlib.sha256).hexdigest()
+                r = requests.post(
+                    TICKET_URL,
+                    params={'key_id': 'ec02', 'hexsign': hexsign, 'context[ts]': ts, 'csrf': ''},
+                    headers=BASE_HEADERS, timeout=15)
+                j = r.json()
+                d = j.get('data') or {}
+                if d.get('ticket'):
+                    _ident['ticket'] = d.get('ticket')
+                    _ident['ticket_exp'] = int(now) + int(d.get('ttl') or 0)
+            except Exception:
+                pass
+        return dict(_ident)
+
+
+_cookie_cache = {'ts': 0.0, 'sessdata': ''}
+
+
+def _bili_sessdata():
+    """可选的 B 站登录 Cookie（config.ini [bili] sessdata 或环境变量 BILIBILI_SESSDATA）。
+    填了之后字幕/AI 总结/章节接口才会放行，节点来源更准。"""
+    now = time.time()
+    if now - _cookie_cache['ts'] < 60:
+        return _cookie_cache['sessdata']
+    val = (os.environ.get('BILIBILI_SESSDATA') or '').strip().strip('"')
+    if not val:
+        try:
+            import configparser
+            cfg = configparser.ConfigParser(interpolation=None)
+            cfg.read(os.path.join(ROOT, 'config.ini'), encoding='utf-8-sig')
+            val = (cfg.get('bili', 'sessdata', fallback='', raw=True) or '').strip().strip('"')
+        except Exception:
+            val = ''
+    _cookie_cache.update(ts=now, sessdata=val)
+    return val
+
+
+def make_session():
+    ident = ensure_identity()
+    s = requests.Session()
+    s.headers.update(BASE_HEADERS)
+    for name, value in (('buvid3', ident.get('buvid3')), ('buvid4', ident.get('buvid4')),
+                        ('b_nut', str(ident.get('b_nut') or '')), ('bili_ticket', ident.get('ticket'))):
+        if value:
+            s.cookies.set(name, value, domain='.bilibili.com')
+    sessdata = _bili_sessdata()
+    if sessdata:
+        s.cookies.set('SESSDATA', sessdata, domain='.bilibili.com')
+    return s
+
+
+def wbi_key():
+    with _wbi_lock:
+        if _wbi['key'] and time.time() - _wbi['ts'] < 6 * 3600:
+            return _wbi['key']
+        s = make_session()
+        r = s.get(NAV_URL, timeout=15)
+        j = r.json()
+        d = j.get('data') or {}
+        w = d.get('wbi_img') or {}
+        img = w.get('img_url', '').rsplit('/', 1)[-1].split('.')[0]
+        sub = w.get('sub_url', '').rsplit('/', 1)[-1].split('.')[0]
+        raw = img + sub
+        if len(raw) < 64:
+            raise BiliError('wbi', '无法从 B 站获取 WBI 密钥')
+        key = ''.join(raw[i] for i in WBI_TAB)[:32]
+        _wbi['key'] = key
+        _wbi['ts'] = time.time()
+        return key
+
+
+def wbi_sign(params):
+    key = wbi_key()
+    p = {k: v for k, v in params.items() if v is not None}
+    p['wts'] = int(time.time())
+    filtered = {}
+    for k, v in p.items():
+        filtered[k] = ''.join(ch for ch in str(v) if ch not in "!'()*")
+    query = urllib.parse.urlencode(dict(sorted(filtered.items())))
+    filtered = dict(sorted(filtered.items()))
+    filtered['w_rid'] = hashlib.md5((query + key).encode()).hexdigest()
+    return filtered
+
+
+def bili_json(session, url, params=None, headers=None, timeout=20, signed=False):
+    if signed:
+        params = wbi_sign(params or {})
+    try:
+        r = session.get(url, params=params, headers=headers or {}, timeout=timeout)
+    except requests.RequestException:
+        raise BiliError('network', '连接 B 站失败，请检查网络')
+    if r.status_code in (412, 429):
+        raise BiliError('risk', 'B 站风控拦截（HTTP %d），请稍后重试' % r.status_code)
+    if r.status_code != 200:
+        raise BiliError('http', 'B 站接口返回 HTTP %d' % r.status_code)
+    try:
+        j = r.json()
+    except ValueError:
+        raise BiliError('json', 'B 站返回了非 JSON 数据')
+    code = j.get('code', 0)
+    if code != 0:
+        msg = j.get('message') or 'B 站接口错误'
+        if code in (-352, -799, -412):
+            raise BiliError('risk', 'B 站风控/限流：%s（可稍后再试）' % msg)
+        raise BiliError(str(code), msg)
+    return j.get('data') or {}
+
+
+# ---------------------------------------------------------------- mapping helpers
+
+def strip_html(text):
+    if text is None:
+        return ''
+    return htmlmod.unescape(TAG_RE.sub('', str(text))).strip()
+
+
+def norm_img(url):
+    if not url:
+        return ''
+    url = str(url).strip()
+    if url.startswith('//'):
+        return 'https:' + url
+    if url.startswith('http://'):
+        return 'https://' + url[len('http://'):]
+    return url
+
+
+def parse_length(value):
+    if value is None:
+        return 0
+    if isinstance(value, (int, float)):
+        return int(value)
+    s = str(value).strip()
+    if not s:
+        return 0
+    if ':' in s:
+        parts = [p for p in s.split(':') if p != '']
+        try:
+            nums = [int(float(p)) for p in parts]
+        except ValueError:
+            return 0
+        if len(nums) == 2:
+            return nums[0] * 60 + nums[1]
+        if len(nums) == 3:
+            return nums[0] * 3600 + nums[1] * 60 + nums[2]
+        return 0
+    try:
+        return int(float(s))
+    except ValueError:
+        return 0
+
+
+def map_search_user(u):
+    return {
+        'mid': u.get('mid'),
+        'name': strip_html(u.get('uname')),
+        'face': norm_img(u.get('upic')),
+        'fans': u.get('fans') or 0,
+        'videos': u.get('videos') or 0,
+        'sign': strip_html(u.get('usign') or u.get('sign') or ''),
+    }
+
+
+def map_video_item(v, space=False):
+    if space:
+        return {
+            'bvid': v.get('bvid'),
+            'aid': v.get('aid'),
+            'title': strip_html(v.get('title')),
+            'cover': norm_img(v.get('pic')),
+            'description': strip_html(v.get('description') or ''),
+            'author': strip_html(v.get('author') or ''),
+            'mid': v.get('mid'),
+            'duration': parse_length(v.get('length')),
+            'pubdate': v.get('created'),
+            'play': v.get('play') or 0,
+            'danmaku': v.get('video_review') or v.get('danmaku') or 0,
+        }
+    return {
+        'bvid': v.get('bvid'),
+        'aid': v.get('aid'),
+        'title': strip_html(v.get('title')),
+        'cover': norm_img(v.get('pic')),
+        'description': strip_html(v.get('description') or ''),
+        'author': strip_html(v.get('author') or ''),
+        'mid': v.get('mid'),
+        'duration': parse_length(v.get('duration')),
+        'pubdate': v.get('pubdate'),
+        'play': v.get('play') or 0,
+        'danmaku': v.get('video_review') or v.get('danmaku') or 0,
+        'tag': strip_html(v.get('tag') or ''),
+    }
+
+
+def map_archive(a):
+    stat = a.get('stat') or {}
+    return {
+        'bvid': a.get('bvid'),
+        'aid': a.get('aid'),
+        'title': strip_html(a.get('title')),
+        'cover': norm_img(a.get('pic')),
+        'duration': parse_length(a.get('duration')),
+        'pubdate': a.get('pubdate') or a.get('ctime'),
+        'play': stat.get('view') or a.get('play') or 0,
+        'danmaku': stat.get('danmaku') or 0,
+    }
+
+
+def map_collection(item, kind):
+    meta = item.get('meta') or {}
+    if kind == 'season':
+        cid = meta.get('season_id')
+        title = meta.get('title') or meta.get('name') or ''
+    else:
+        cid = meta.get('series_id')
+        title = meta.get('title') or meta.get('name') or ''
+    archives = [map_archive(a) for a in (item.get('archives') or [])]
+    return {
+        'kind': kind,
+        'id': cid,
+        'title': strip_html(title),
+        'cover': norm_img(meta.get('cover')),
+        'description': strip_html(meta.get('description') or ''),
+        'total': meta.get('total') or len(archives),
+        'mid': meta.get('mid'),
+        'archives': archives,
+    }
+
+
+def map_video_detail(data):
+    owner = data.get('owner') or {}
+    pages = []
+    for p in (data.get('pages') or []):
+        pages.append({
+            'page': p.get('page') or 1,
+            'cid': p.get('cid'),
+            'part': strip_html(p.get('part') or ''),
+            'duration': parse_length(p.get('duration')),
+        })
+    if not pages and data.get('cid'):
+        pages.append({'page': 1, 'cid': data.get('cid'), 'part': '', 'duration': parse_length(data.get('duration'))})
+    season = None
+    us = data.get('ugc_season') or {}
+    if us:
+        episodes = []
+        for sec in (us.get('sections') or []):
+            for ep in (sec.get('episodes') or []):
+                arc = ep.get('arc') or {}
+                episodes.append({
+                    'bvid': ep.get('bvid') or arc.get('bvid'),
+                    'aid': ep.get('aid') or arc.get('aid'),
+                    'cid': ep.get('cid'),
+                    'page': ep.get('page') or 1,
+                    'title': strip_html(ep.get('title') or arc.get('title') or ''),
+                    'duration': parse_length(arc.get('duration') or ep.get('duration')),
+                    'cover': norm_img(arc.get('pic')),
+                    'pubdate': arc.get('pubdate'),
+                })
+        if episodes:
+            season = {
+                'id': us.get('id'),
+                'title': strip_html(us.get('title') or ''),
+                'total': len(episodes),
+                'episodes': episodes,
+            }
+    stat = data.get('stat') or {}
+    return {
+        'bvid': data.get('bvid'),
+        'aid': data.get('aid'),
+        'cid': data.get('cid'),
+        'title': strip_html(data.get('title') or ''),
+        'desc': strip_html(data.get('desc') or ''),
+        'cover': norm_img(data.get('pic')),
+        'duration': parse_length(data.get('duration')),
+        'pubdate': data.get('pubdate'),
+        'owner': {
+            'mid': owner.get('mid'),
+            'name': strip_html(owner.get('name') or ''),
+            'face': norm_img(owner.get('face')),
+        },
+        'pages': pages,
+        'season': season,
+        'stat': {
+            'view': stat.get('view') or 0,
+            'danmaku': stat.get('danmaku') or 0,
+            'like': stat.get('like') or 0,
+            'coin': stat.get('coin') or 0,
+            'favorite': stat.get('favorite') or 0,
+            'share': stat.get('share') or 0,
+        },
+    }
+
+
+# ---------------------------------------------------------------- Bilibili calls
+
+def api_search(kind, query, page):
+    kind = 'bili_user' if kind == 'user' else 'video'
+    query = (query or '').strip()
+    if not query:
+        raise BiliError('bad_request', '搜索词不能为空')
+    page = max(1, int(page or 1))
+    key = ('search', kind, query, page)
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
+    s = make_session()
+    data = bili_json(s, SEARCH_URL, {
+        'search_type': kind,
+        'keyword': query,
+        'page': page,
+        'page_size': 20,
+    })
+    raw = data.get('result') or []
+    if isinstance(raw, dict):
+        raw = raw.get('result') or []
+    if kind == 'bili_user':
+        items = [map_search_user(u) for u in raw if isinstance(u, dict)]
+    else:
+        items = [map_video_item(v) for v in raw if isinstance(v, dict) and v.get('bvid')]
+    out = {
+        'type': 'user' if kind == 'bili_user' else 'video',
+        'items': items,
+        'page': page,
+        'total': data.get('numResults') or 0,
+        'totalPages': data.get('numPages') or 0,
+    }
+    cache_set(key, out, 120)
+    return out
+
+
+def fallback_search_up(uname, mid, page):
+    """When the space API is risk-controlled, search videos by UP name and filter."""
+    query = (uname or '').strip()
+    if not query:
+        return [], 0
+    s = make_session()
+    data = bili_json(s, SEARCH_URL, {
+        'search_type': 'video',
+        'keyword': query,
+        'page': page,
+        'page_size': 20,
+        'order': 'pubdate',
+    })
+    raw = data.get('result') or []
+    if isinstance(raw, dict):
+        raw = raw.get('result') or []
+    items = []
+    for v in raw:
+        if not isinstance(v, dict) or not v.get('bvid'):
+            continue
+        try:
+            if int(v.get('mid') or 0) != mid:
+                continue
+        except (TypeError, ValueError):
+            continue
+        items.append(map_video_item(v))
+    return items, int(data.get('numPages') or 0)
+
+
+def api_up(mid, page, order, uname=''):
+    try:
+        mid = int(mid)
+    except (TypeError, ValueError):
+        raise BiliError('bad_request', 'UP 主 mid 不正确')
+    page = max(1, int(page or 1))
+    order = 'click' if order in ('click', 'stow') else 'pubdate'
+    key = ('up', mid, page, order)
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
+    risk_msg = None
+    if not cache_get(('up_risk', mid)):
+        try:
+            with _space_lock:
+                wait = 2.5 - (time.time() - _space_last[0])
+                if wait > 0:
+                    time.sleep(wait)
+                s = make_session()
+                try:
+                    data = bili_json(s, SPACE_URL, {
+                        'mid': mid,
+                        'ps': 30,
+                        'pn': page,
+                        'order': order,
+                        'platform': 'web',
+                        'web_location': '1550101',
+                        'order_avoided': 'true',
+                        'dm_img_list': DM_IMG_LIST,
+                        'dm_img_str': DM_IMG_STR,
+                        'dm_cover_img_str': DM_COVER_IMG_STR,
+                        'dm_img_inter': DM_IMG_INTER,
+                    }, headers={
+                        'Referer': 'https://space.bilibili.com/%d/video' % mid,
+                        'Origin': 'https://www.bilibili.com',
+                    }, signed=True)
+                finally:
+                    _space_last[0] = time.time()
+        except BiliError as e:
+            if e.code in ('risk', 'http', 'json', 'network'):
+                cache_set(('up_risk', mid), True, 60)
+                risk_msg = e.message
+            else:
+                raise
+    else:
+        risk_msg = 'B 站空间接口暂时被风控'
+    if risk_msg:
+        if uname:
+            items, num_pages = fallback_search_up(uname, mid, page)
+            if items:
+                out = {
+                    'mid': mid,
+                    'items': items,
+                    'page': page,
+                    'total': None,
+                    'totalPages': num_pages or page,
+                    'fallback': True,
+                    'message': 'B 站空间接口被风控，以下为站内搜索匹配到的投稿，可能不全；稍后重试可恢复完整列表。',
+                }
+                cache_set(key, out, 60)
+                return out
+        raise BiliError('risk', risk_msg + '（可稍后重试，或先看合集/列表）')
+    vlist = ((data.get('list') or {}).get('vlist') or [])
+    items = [map_video_item(v, space=True) for v in vlist if isinstance(v, dict) and v.get('bvid')]
+    pinfo = data.get('page') or {}
+    total = pinfo.get('count') or pinfo.get('total') or len(items)
+    ps = pinfo.get('ps') or 30
+    out = {
+        'mid': mid,
+        'items': items,
+        'page': page,
+        'total': total,
+        'totalPages': int(math.ceil(total / ps)) if total else 1,
+        'fallback': False,
+    }
+    cache_set(key, out, 300)
+    return out
+
+
+def api_seasons(mid, page):
+    try:
+        mid = int(mid)
+    except (TypeError, ValueError):
+        raise BiliError('bad_request', 'UP 主 mid 不正确')
+    page = max(1, int(page or 1))
+    key = ('seasons', mid, page)
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
+    s = make_session()
+    data = bili_json(s, SEASONS_URL, {'mid': mid, 'page_num': page, 'page_size': 20})
+    il = data.get('items_lists') or {}
+    pinfo = il.get('page') or {}
+    seasons = [map_collection(x, 'season') for x in (il.get('seasons_list') or [])]
+    series = [map_collection(x, 'series') for x in (il.get('series_list') or [])]
+    total = pinfo.get('total') or (len(seasons) + len(series))
+    ps = pinfo.get('page_size') or 20
+    out = {
+        'mid': mid,
+        'seasons': seasons,
+        'series': series,
+        'page': page,
+        'total': total,
+        'totalPages': int(math.ceil(total / ps)) if total else 1,
+    }
+    cache_set(key, out, 600)
+    return out
+
+
+def api_collection(mid, kind, cid, page):
+    try:
+        mid = int(mid)
+        cid = int(cid)
+    except (TypeError, ValueError):
+        raise BiliError('bad_request', '合集参数不正确')
+    if kind not in ('season', 'series'):
+        raise BiliError('bad_request', '合集类型不正确')
+    page = max(1, int(page or 1))
+    key = ('collection', kind, mid, cid, page)
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
+    s = make_session()
+    if kind == 'season':
+        data = bili_json(s, SEASON_ARCHIVES_URL, {
+            'mid': mid, 'season_id': cid, 'sort_reverse': 'false',
+            'page_num': page, 'page_size': 30,
+        })
+        pinfo = data.get('page') or {}
+        pnum = pinfo.get('page_num') or page
+        psize = pinfo.get('page_size') or 30
+        total = pinfo.get('total') or 0
+    else:
+        data = bili_json(s, SERIES_ARCHIVES_URL, {
+            'mid': mid, 'series_id': cid, 'only_normal': 'true',
+            'sort': 'desc', 'pn': page, 'ps': 30,
+        })
+        pinfo = data.get('page') or {}
+        pnum = pinfo.get('num') or pinfo.get('page_num') or page
+        psize = pinfo.get('size') or pinfo.get('page_size') or 30
+        total = pinfo.get('total') or 0
+    archives = [map_archive(a) for a in (data.get('archives') or [])]
+    out = {
+        'mid': mid,
+        'kind': kind,
+        'id': cid,
+        'items': archives,
+        'page': pnum,
+        'total': total or len(archives),
+        'totalPages': int(math.ceil(total / psize)) if total else 1,
+        'meta': data.get('meta') or {},
+    }
+    cache_set(key, out, 600)
+    return out
+
+
+def fetch_video(bvid=None, aid=None):
+    if not bvid and not aid:
+        raise BiliError('bad_request', '缺少视频 ID')
+    key = ('video', bvid or ('av%s' % aid))
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
+    s = make_session()
+    params = {'bvid': bvid} if bvid else {'aid': aid}
+    data = bili_json(s, VIEW_URL, params)
+    if not data.get('bvid') and bvid:
+        data['bvid'] = bvid
+    out = map_video_detail(data)
+    cache_set(key, out, 1800)
+    return out
+
+
+def find_cid(video, page):
+    page = max(1, int(page or 1))
+    for p in video.get('pages') or []:
+        if int(p.get('page') or 0) == page and p.get('cid'):
+            return p.get('cid')
+    return video.get('cid')
+
+
+def fetch_playurl(bvid, cid, qn):
+    s = make_session()
+    data = bili_json(s, PLAYURL_URL, {
+        'bvid': bvid,
+        'cid': cid,
+        'qn': qn,
+        'fnval': 0,
+        'fnver': 0,
+        'fourk': 1,
+        'platform': 'html5',
+        'high_quality': 1,
+        'try_look': 1,
+    })
+    return data
+
+
+def resolve_stream(bvid, cid, force=False):
+    key = ('stream', bvid, cid)
+    if not force:
+        hit = cache_get(key)
+        if hit is not None:
+            return hit
+    data = fetch_playurl(bvid, cid, 64)
+    accept = data.get('accept_quality') or []
+    quality = data.get('quality')
+    target = 64
+    if 64 not in accept:
+        higher = [q for q in accept if isinstance(q, (int, float)) and q > 64]
+        if higher:
+            target = int(min(higher))
+        elif accept:
+            target = int(max(accept))
+    if target != 64 and quality != target:
+        data2 = fetch_playurl(bvid, cid, target)
+        if data2.get('quality') == target or not data2.get('durl'):
+            data = data2
+    durl = data.get('durl') or []
+    if not durl:
+        raise BiliError('no_stream', '这个视频没有可直接播放的 MP4 流')
+    if len(durl) > 1:
+        raise BiliError('multi_stream', '这个视频返回了多段流，内部播放暂不支持')
+    info = {
+        'url': durl[0].get('url'),
+        'backup': durl[0].get('backup_url') or durl[0].get('backupUrl') or [],
+        'quality': data.get('quality'),
+        'accept': accept,
+        'size': durl[0].get('size') or 0,
+        'format': data.get('format') or 'mp4',
+    }
+    if not info['url']:
+        raise BiliError('no_stream', '未取到可播放的视频地址')
+    cache_set(key, info, 240)
+    return info
+
+
+# ---------------------------------------------------------------- auto chest nodes
+
+def parse_timeline_lines(desc):
+    items = []
+    for raw in str(desc or '').replace('\r', '').split('\n'):
+        line = raw.strip()
+        if not line:
+            continue
+        matches = list(TIMESTAMP_RE.finditer(line))
+        for idx, m in enumerate(matches):
+            h = int(m.group(1)) if m.group(1) else 0
+            minute = int(m.group(2))
+            sec = int(m.group(3))
+            if sec > 59:
+                continue
+            t = h * 3600 + minute * 60 + sec
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(line)
+            text = re.sub(r'\s+', ' ', line[m.end():end].strip(' \t-—–:：|·.、'))
+            parts = re.split(r'\s*[|｜]\s*', text, maxsplit=1) if text else ['']
+            title = (parts[0].strip() if parts else '')[:90] or '章节'
+            note = (parts[1].strip() if len(parts) > 1 else '')[:200]
+            items.append({'t': t, 'title': title, 'note': note, 'source': '简介章节'})
+    return items
+
+
+def cluster_danmaku(hits):
+    # hits: (t, text, score) — keep the strongest comment in each 3s cluster.
+    hits = sorted(hits, key=lambda x: x[0])
+    clusters = []
+    start_t = None
+    bucket = []
+
+    def flush():
+        nonlocal bucket, start_t
+        if not bucket:
+            return
+        best = sorted(bucket, key=lambda x: (-x[2], x[1]))[0]
+        text = best[1][:70]
+        clusters.append({'t': int(round(start_t)), 'title': text, 'source': '弹幕'})
+        bucket = []
+        start_t = None
+
+    for t, text, score in hits:
+        if start_t is None:
+            start_t = t
+        elif t - start_t > 3.0:
+            flush()
+            start_t = t
+        bucket.append((t, text, score))
+    flush()
+    return clusters
+
+
+def fetch_danmaku_chest(cid):
+    """返回 (nodes, dropped)。只收“点位播报”型弹幕，闲聊/情绪/第一人称全丢。"""
+    key = ('dm', cid)
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
+    s = make_session()
+    text = None
+    try:
+        r = s.get(DM_XML_URL, params={'oid': cid}, timeout=20)
+        if r.status_code == 200 and b'<d ' in r.content:
+            text = r.content.decode('utf-8', 'ignore')
+    except Exception:
+        pass
+    if not text:
+        try:
+            r = s.get(DM_XML_ALT.format(cid=cid), timeout=20)
+            if r.status_code == 200:
+                text = r.content.decode('utf-8', 'ignore')
+        except Exception:
+            pass
+    hits = []
+    dropped = 0
+    if text:
+        for m in re.finditer(r'<d p="([^"]+)">(.*?)</d>', text, re.S):
+            p = m.group(1)
+            raw = strip_html(m.group(2))
+            if not raw or len(raw) > 220:
+                continue
+            if not CHEST_RE.search(raw):
+                continue
+            try:
+                t = float(p.split(',')[0])
+            except (ValueError, IndexError):
+                continue
+            if t < 0:
+                continue
+            if DM_NEG_RE.search(raw) or DM_QUESTION_RE.search(raw) or DM_CHATTER_RE.search(raw):
+                dropped += 1
+                continue
+            if len(raw) > 40:
+                dropped += 1
+                continue
+            place = bool(DM_PLACE_RE.search(raw))
+            action = bool(DM_ACTION_RE.search(raw))
+            if not (place or action):
+                dropped += 1
+                continue
+            conf = 0.5 + (0.15 if (place and action) else 0.0) + (0.05 if len(raw) <= 20 else 0.0)
+            hits.append((t, raw[:90], conf))
+    # 同 3 秒窗口内多条点位弹幕 = 共识，权重上调；单条不够硬就丢
+    hits.sort(key=lambda x: x[0])
+    nodes = []
+    i = 0
+    while i < len(hits):
+        j = i
+        while j + 1 < len(hits) and hits[j + 1][0] - hits[i][0] <= 3.0:
+            j += 1
+        grp = hits[i:j + 1]
+        tt = sum(x[0] for x in grp) / len(grp)
+        best = max(grp, key=lambda x: x[2])
+        conf = best[2] + (0.2 if len(grp) >= 2 else 0.0)
+        if conf >= CONF_MIN:
+            nodes.append({'t': int(round(tt)), 'title': best[1][:90],
+                          'note': '来源：弹幕', 'source': '弹幕',
+                          'confidence': round(min(conf, 0.9), 2)})
+        else:
+            dropped += len(grp)
+        i = j + 1
+    out = (nodes, dropped)
+    if text:
+        cache_set(key, out, 1800)
+    return out
+
+
+def fetch_view_points(bvid, cid):
+    """B 站官方章节/看点（player/v2 的 view_points），最准的来源。"""
+    key = ('vp', bvid, cid)
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
+    out = []
+    try:
+        s = make_session()
+        data = bili_json(s, PLAYER_V2_URL, {'bvid': bvid, 'cid': cid}, timeout=15)
+        for v in data.get('view_points') or []:
+            if not isinstance(v, dict):
+                continue
+            try:
+                t = int(float(v.get('from') or 0))
+            except (TypeError, ValueError):
+                continue
+            content = strip_html(v.get('content') or '').strip()
+            if content:
+                out.append({'t': t, 'title': content[:90], 'note': '来源：章节',
+                            'source': '章节', 'confidence': 1.0})
+    except Exception:
+        pass
+    out.sort(key=lambda x: x['t'])
+    cache_set(key, out, 1800)
+    return out
+
+
+def fetch_comment_chest(aid):
+    """置顶/热门评论里的时间轴（UP 常把点位表贴评论区）。"""
+    key = ('cm', aid)
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
+    out = []
+    try:
+        s = make_session()
+        data = bili_json(s, COMMENT_URL, {'type': 1, 'oid': aid, 'mode': 3,
+                                          'next': 0, 'plat': 1, 'ps': 20}, timeout=15)
+        msgs = []
+        top = data.get('top') or {}
+        for slot in ('upper', 'vote'):
+            item = top.get(slot)
+            if isinstance(item, dict, ) and (item.get('content') or {}).get('message'):
+                msgs.append(item['content']['message'])
+        for r in data.get('replies') or []:
+            msg = ((r.get('content') or {}).get('message') or '')
+            if msg:
+                msgs.append(msg)
+        seen = set()
+        for msg in msgs:
+            for x in parse_timeline_lines(msg):
+                if not (CHEST_RE.search(x['title']) or CHEST_RE.search(x.get('note') or '')):
+                    continue
+                if x['t'] in seen:
+                    continue
+                seen.add(x['t'])
+                out.append({'t': x['t'], 'title': x['title'][:90], 'note': '来源：评论',
+                            'source': '评论', 'confidence': 0.9})
+    except Exception:
+        pass
+    out.sort(key=lambda x: x['t'])
+    cache_set(key, out, 1800)
+    return out
+
+
+def fetch_subtitle_chest(bvid, cid, duration=None):
+    """B 站 AI 字幕。注意：player/v2 每次可能返回**不同 id** 的字幕（有的不是这条视频的），
+    用「末句时间 ≈ 视频时长」筛出属于本视频的那一份，其余丢弃。"""
+    key = ('sub', bvid, cid, int(duration or 0))
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
+    out = []
+    ok = False
+    try:
+        s = make_session()
+        urls = {}
+        for _ in range(6):
+            try:
+                data = bili_json(s, PLAYER_V2_URL, {'bvid': bvid, 'cid': cid}, timeout=15)
+            except Exception:
+                continue
+            ok = True
+            for item in ((data.get('subtitle') or {}).get('subtitles') or [])[:2]:
+                url = item.get('subtitle_url') or ''
+                if url.startswith('//'):
+                    url = 'https:' + url
+                if url:
+                    urls.setdefault(str(item.get('id') or url), url)
+            if len(urls) >= 4:
+                break
+        best = None  # (diff, body)
+        for _id, url in urls.items():
+            try:
+                body = (s.get(url, timeout=20).json().get('body') or [])
+            except Exception:
+                continue
+            if not body:
+                continue
+            last = max(float(l.get('to') or l.get('from') or 0) for l in body)
+            if duration:
+                diff = abs(last - float(duration))
+                if diff > max(15.0, float(duration) * 0.05):
+                    continue
+            else:
+                diff = 0.0
+            if best is None or diff < best[0]:
+                best = (diff, body)
+        if best:
+            for line in best[1]:
+                content = strip_html(line.get('content') or '')
+                if not content or not CHEST_RE.search(content) or DM_NEG_RE.search(content):
+                    continue
+                if SUB_NOISE_RE.search(content):
+                    continue
+                try:
+                    t = float(line.get('from') or 0)
+                except (TypeError, ValueError):
+                    continue
+                out.append({'t': int(round(t)), 'title': content[:90], 'source': '字幕', 'confidence': 0.9})
+    except Exception:
+        pass
+    if ok:
+        cache_set(key, out, 1800 if out else 300)
+    return out
+
+
+def api_nodes(bvid, cid=None, page=1):
+    video = fetch_video(bvid=bvid)
+    page = max(1, int(page or 1))
+    if not cid:
+        cid = find_cid(video, page)
+    if not cid:
+        raise BiliError('bad_request', '找不到对应的视频分 P')
+    key = ('nodes', video.get('bvid'), cid, page)
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
+
+    duration = video.get('duration') or 0
+    page_duration = 0
+    for p in video.get('pages') or []:
+        if int(p.get('page') or 0) == page:
+            page_duration = int(p.get('duration') or 0)
+            break
+    if not page_duration:
+        page_duration = duration
+    desc = video.get('desc') or ''
+    desc_items = []
+    if page == 1 and desc:
+        desc_items = [x for x in parse_timeline_lines(desc) if not duration or x['t'] <= duration + 5]
+    desc_chest = [dict(x, source='简介', confidence=0.95) for x in desc_items if CHEST_RE.search(x['title'])]
+    chapters = []
+    try:
+        chapters = fetch_view_points(video.get('bvid'), cid)
+    except Exception:
+        chapters = []
+    comments = []
+    try:
+        comments = fetch_comment_chest(video.get('aid'))
+    except Exception:
+        comments = []
+    subtitle = []
+    try:
+        subtitle = fetch_subtitle_chest(video.get('bvid'), cid, page_duration)
+    except Exception:
+        subtitle = []
+    danmaku, dm_dropped = [], 0
+    try:
+        danmaku, dm_dropped = fetch_danmaku_chest(cid)
+    except Exception:
+        danmaku, dm_dropped = [], 0
+
+    pri = {'章节': 0, '简介': 1, '评论': 2, '字幕': 3, '弹幕': 4}
+
+    def order(src):
+        return pri.get(src, 9)
+
+    cand = []
+    for x in desc_chest:
+        cand.append(x)
+    cand.extend(chapters)
+    cand.extend(comments)
+    cand.extend(subtitle)
+    cand.extend(danmaku)
+    cand.sort(key=lambda x: (x['t'], order(x['source'])))
+    merged = []
+    for c in cand:
+        win = 2.5
+        if merged and c['source'] == '字幕' and merged[-1]['source'] == '字幕':
+            win = 10.0  # 同一宝箱的“这里有个宝箱”+“来开启一下”只算一个节点
+        if merged and abs(c['t'] - merged[-1]['t']) <= win:
+            if order(c['source']) < order(merged[-1]['source']):
+                merged[-1] = c
+            continue
+        merged.append(c)
+    if not merged and desc_items:
+        merged = [{'t': x['t'], 'title': x['title'], 'source': '简介章节',
+                   'confidence': 0.7, 'note': x.get('note', '')} for x in desc_items]
+        kind = 'chapter'
+    elif merged:
+        kind = 'chapter' if all(x['source'] in ('章节', '简介章节') for x in merged) else 'chest'
+    else:
+        kind = 'none'
+
+    nodes = []
+    for x in sorted(merged, key=lambda y: y['t'])[:200]:
+        note = '来源：' + x['source']
+        extra = (x.get('note') or '').strip()
+        if extra and extra != note:
+            note += ' · ' + extra
+        nodes.append({
+            't': int(max(0, min(x['t'], page_duration + 5 if page_duration else x['t']))),
+            'title': (x['title'] or '宝箱')[:90],
+            'note': note[:300],
+            'source': x['source'],
+            'confidence': round(float(x.get('confidence') or 0.5), 2),
+        })
+    hint = ''
+    if not nodes:
+        bits = []
+        page_list = video.get('pages') or []
+        if len(page_list) > 1:
+            sample = ' / '.join('P%d %s' % (p.get('page') or 0, (p.get('part') or '')[:18])
+                                for p in page_list[:4] if p.get('part'))
+            bits.append('分P标题里有区域/编号（共 %d 个分P%s），用顶部选集下拉切换'
+                        % (len(page_list), ('，如前几个：' + sample) if sample else ''))
+        if not desc_items:
+            bits.append('简介没有时间戳')
+        if not chapters:
+            bits.append('没有官方章节')
+        bits.append('弹幕已过滤 %d 条闲聊' % dm_dropped)
+        bits.append('可在步骤区「＋ 步骤」手动添加，或「导入文本」贴时间轴')
+        hint = '未生成节点：' + '；'.join(bits)
+    out = {
+        'bvid': video.get('bvid'),
+        'cid': cid,
+        'page': page,
+        'title': video.get('title'),
+        'duration': duration,
+        'kind': kind,
+        'nodes': nodes,
+        'counts': {
+            'desc': len(desc_chest),
+            'danmaku': len(danmaku),
+            'danmaku_dropped': dm_dropped,
+            'subtitle': len(subtitle),
+            'chapters': len(chapters),
+            'comments': len(comments),
+        },
+        'hint': hint,
+    }
+    # 空结果别缓存 30 分钟：网络抖动一次就会把“没有节点”钉死
+    cache_set(key, out, 1800 if nodes else 60)
+    return out
+
+
+# ---------------------------------------------------------------- proxy
+
+def copy_range_headers(upstream, handler):
+    for name in ('Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges',
+                 'Last-Modified', 'ETag'):
+        val = upstream.headers.get(name)
+        if val:
+            handler.send_header(name, val)
+
+
+def serve_proxy(handler, qs):
+    bvid = (qs.get('bvid') or [''])[0]
+    try:
+        cid = int((qs.get('cid') or ['0'])[0])
+    except ValueError:
+        cid = 0
+    if not bvid or not cid:
+        handler.send_error(400, 'missing bvid/cid')
+        return
+    force = False
+    attempt = 0
+    resp = None
+    info = None
+    while attempt < 4:
+        try:
+            info = resolve_stream(bvid, cid, force=force)
+        except BiliError as e:
+            handler.send_error(502, str(e.message))
+            return
+        force = False
+        urls = [info.get('url')] + list(info.get('backup') or [])
+        for u in urls:
+            if not u:
+                continue
+            headers = dict(VIDEO_HEADERS)
+            rng = handler.headers.get('Range')
+            if rng:
+                headers['Range'] = rng
+            if_range = handler.headers.get('If-Range')
+            if if_range:
+                headers['If-Range'] = if_range
+            try:
+                r = requests.get(u, headers=headers, stream=True, timeout=(10, 60))
+            except requests.RequestException:
+                continue
+            if r.status_code in (200, 206):
+                resp = r
+                break
+            r.close()
+        if resp is not None:
+            break
+        if attempt == 0:
+            force = True
+        attempt += 1
+
+    if resp is None:
+        handler.send_error(502, 'upstream stream unavailable')
+        return
+
+    try:
+        handler.send_response(resp.status_code)
+        copy_range_headers(resp, handler)
+        handler.send_header('Connection', 'close')
+        handler.send_header('Cache-Control', 'private, max-age=300')
+        handler.end_headers()
+        handler.close_connection = True
+        if handler.command == 'HEAD':
+            return
+        try:
+            for chunk in resp.iter_content(chunk_size=64 * 1024):
+                if not chunk:
+                    continue
+                handler.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+    finally:
+        resp.close()
+
+
+# ---------------------------------------------------------------- watch (ADB + OCR)
+
+# When a chest node pauses the video, the local server can read the phone
+# screen (ADB screencap) and look for common "collection completed" reward
+# text. Screenshots are analysed in memory/temp and are never uploaded.
+WATCH_TIMEOUT = 600
+WATCH_STALE = 120
+WATCH_MAX_DIM = 1280
+DEFAULT_WATCH_KEYWORDS = [
+    '获得', '已获得', '原石', '摩拉', '冒险阅历', '大英雄的经验', '精锻用魔矿',
+    '星琼', '信用点', '星声', '贝币', '钻石', '奖励', '收集完成', '已收集', '完成收集',
+]
+
+_watch_lock = threading.Lock()
+_watch = {
+    'session': '', 'stop': None, 'thread': None, 'active': False,
+    'state': 'idle', 'message': '', 'keyword': '', 'started': 0.0,
+    'last_poll': 0.0,
+}
+_watch_caps = {'t': 0.0, 'langs_ok': False, 'langs_err': ''}
+_adb_cache = {'t': 0.0, 'serial': '', 'reason': '尚未检查'}
+
+
+def _clean_watch_keywords(raw):
+    if isinstance(raw, str):
+        raw = re.split(r'[\n,，、;；]+', raw)
+    out = []
+    for item in raw or []:
+        s = re.sub(r'\s+', '', str(item))[:30]
+        if s and s not in out:
+            out.append(s)
+    return out[:40]
+
+
+def _adb_device(force=False):
+    now = time.time()
+    if not force and now - _adb_cache['t'] < 8:
+        return _adb_cache['serial'], _adb_cache['reason']
+    serial, reason = '', ''
+    try:
+        r = subprocess.run(['adb', 'devices'], capture_output=True, text=True, timeout=10)
+        lines = r.stdout.splitlines()[1:]
+        for line in lines:
+            parts = line.split()
+            if len(parts) >= 2 and parts[1] == 'device':
+                serial = parts[0]
+                break
+        if not serial:
+            if any('unauthorized' in x for x in lines):
+                reason = '手机还没允许 USB/无线调试授权'
+            else:
+                reason = 'ADB 没有已连接的手机'
+    except FileNotFoundError:
+        reason = '找不到 adb 命令'
+    except subprocess.TimeoutExpired:
+        reason = 'adb devices 超时'
+    except Exception as e:
+        reason = 'ADB 错误：' + str(e)[:80]
+    _adb_cache.update(t=now, serial=serial, reason=reason)
+    return serial, reason
+
+
+def _watch_runtime(force=False):
+    if Image is None:
+        return {'available': False, 'reason': '缺少 Pillow（PIL）图像库', 'serial': ''}
+    if not shutil.which('adb'):
+        return {'available': False, 'reason': '找不到 adb 命令', 'serial': ''}
+    if not shutil.which('tesseract'):
+        return {'available': False, 'reason': '找不到 tesseract OCR', 'serial': ''}
+    now = time.time()
+    if force or now - _watch_caps['t'] > 60:
+        ok, err = False, ''
+        try:
+            r = subprocess.run(['tesseract', '--list-langs'], capture_output=True,
+                               text=True, timeout=10)
+            langs = (r.stdout or '') + (r.stderr or '')
+            if 'chi_sim' in langs:
+                ok = True
+            else:
+                err = 'tesseract 缺少中文语言包（chi_sim）'
+        except Exception as e:
+            err = 'tesseract 检查失败：' + str(e)[:80]
+        _watch_caps.update(t=now, langs_ok=ok, langs_err=err)
+    if not _watch_caps['langs_ok']:
+        return {'available': False, 'reason': _watch_caps['langs_err'], 'serial': ''}
+    serial, reason = _adb_device(force=force)
+    if not serial:
+        return {'available': False, 'reason': reason or 'ADB 没连上', 'serial': ''}
+    return {'available': True, 'reason': '', 'serial': serial}
+
+
+def _adb_screenshot(serial):
+    try:
+        r = subprocess.run(['adb', '-s', serial, 'exec-out', 'screencap', '-p'],
+                           capture_output=True, timeout=15)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('ADB 截屏超时')
+    except FileNotFoundError:
+        raise RuntimeError('找不到 adb 命令')
+    if r.returncode != 0 or not r.stdout.startswith(b'\x89PNG'):
+        err = (r.stderr or b'').decode('utf-8', 'ignore').strip()[:120]
+        raise RuntimeError('ADB 截屏失败' + (('：' + err) if err else ''))
+    return r.stdout
+
+
+def _ocr_text(png_bytes):
+    if Image is None:
+        raise RuntimeError('缺少 Pillow（PIL）图像库')
+    im = Image.open(io.BytesIO(png_bytes)).convert('L')
+    im = ImageOps.autocontrast(im)
+    if max(im.size) > WATCH_MAX_DIM:
+        im.thumbnail((WATCH_MAX_DIM, WATCH_MAX_DIM))
+    with tempfile.NamedTemporaryFile(prefix='gr-ocr-', suffix='.png', delete=False) as f:
+        path = f.name
+        im.save(f, format='PNG')
+    try:
+        env = dict(os.environ)
+        env['OMP_THREAD_LIMIT'] = '2'
+        r = subprocess.run(
+            ['tesseract', path, 'stdout', '-l', 'chi_sim', '--psm', '6'],
+            capture_output=True, text=True, timeout=20, env=env)
+        if r.returncode != 0:
+            raise RuntimeError('OCR 失败：' + (r.stderr or '').strip()[:100])
+        return r.stdout or ''
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('OCR 超时')
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _watch_counts(text, keywords):
+    compact = re.sub(r'\s+', '', text or '')
+    return {kw: compact.count(kw) for kw in keywords}
+
+
+def _watch_set(session, **fields):
+    with _watch_lock:
+        if _watch.get('session') != session:
+            return
+        _watch.update(fields)
+
+
+def _watch_loop(session, keywords, stop_evt):
+    try:
+        rt = _watch_runtime(force=True)
+        if not rt.get('available'):
+            raise RuntimeError(rt.get('reason') or '检测环境不可用')
+        serial = rt.get('serial')
+        _watch_set(session, state='starting', message='正在启动检测（ADB 截屏）…')
+        base_png = _adb_screenshot(serial)
+        base_text = _ocr_text(base_png)
+        base_counts = _watch_counts(base_text, keywords)
+        _watch_set(session, state='watching', message='检测中：完成收集后自动继续')
+        started = time.time()
+        while not stop_evt.is_set():
+            now = time.time()
+            if now - started > WATCH_TIMEOUT:
+                _watch_set(session, state='timeout', active=False,
+                           message='检测超时，请手动点“已收集，继续”')
+                return
+            with _watch_lock:
+                last_poll = _watch.get('last_poll') or 0.0
+                same = _watch.get('session') == session
+            if not same:
+                return
+            if now - last_poll > WATCH_STALE:
+                _watch_set(session, state='stopped', active=False,
+                           message='页面已不再轮询，检测已停止')
+                return
+            png = _adb_screenshot(serial)
+            if stop_evt.is_set():
+                return
+            text = _ocr_text(png)
+            if stop_evt.is_set():
+                return
+            counts = _watch_counts(text, keywords)
+            hit = ''
+            for kw in keywords:
+                if counts.get(kw, 0) > base_counts.get(kw, 0):
+                    hit = kw
+                    break
+            if hit:
+                _watch_set(session, state='done', active=False,
+                           keyword=hit, message='检测到：' + hit)
+                return
+            # capture+OCR itself takes >1s, no extra sleep needed
+        _watch_set(session, state='stopped', active=False, message='检测已停止')
+    except Exception as e:
+        _watch_set(session, state='error', active=False, message=str(e)[:200])
+
+
+def api_watch_available():
+    rt = _watch_runtime(force=False)
+    return {'available': bool(rt.get('available')), 'reason': rt.get('reason') or ''}
+
+
+def api_watch_start(body):
+    body = body if isinstance(body, dict) else {}
+    session = re.sub(r'[^0-9A-Za-z_-]', '', str(body.get('session') or ''))[:80]
+    if not session:
+        session = 'w' + uuid.uuid4().hex[:16]
+    keywords = _clean_watch_keywords(body.get('keywords')) or list(DEFAULT_WATCH_KEYWORDS)
+    now = time.time()
+    with _watch_lock:
+        old = _watch.get('stop')
+        if old:
+            old.set()
+        ev = threading.Event()
+        _watch.update(session=session, stop=ev, active=True, state='starting',
+                      message='正在启动检测…', keyword='', started=now, last_poll=now)
+        t = threading.Thread(target=_watch_loop, args=(session, keywords, ev), daemon=True)
+        _watch['thread'] = t
+        t.start()
+    return {'session': session, 'active': True, 'keywords': keywords}
+
+
+def api_watch_status(session):
+    with _watch_lock:
+        if not session or _watch.get('session') != session:
+            return {'active': False, 'state': 'stale', 'message': '检测会话已结束'}
+        _watch['last_poll'] = time.time()
+        return {
+            'active': bool(_watch.get('active')),
+            'state': _watch.get('state') or 'idle',
+            'message': _watch.get('message') or '',
+            'keyword': _watch.get('keyword') or '',
+            'elapsed': int(time.time() - (_watch.get('started') or time.time())),
+        }
+
+
+def api_watch_stop(session):
+    with _watch_lock:
+        if session and _watch.get('session') != session:
+            return {'stopped': False}
+        ev = _watch.get('stop')
+        if ev:
+            ev.set()
+        _watch.update(active=False, state='stopped', message='检测已停止')
+        return {'stopped': True}
+
+
+# ---------------------------------------------------------------- HTTP handler
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, fmt, *args):
+        return
+
+    def send_json(self, obj, status=200, cache=False):
+        body = json.dumps(obj, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store' if not cache else 'public, max-age=60')
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(body)
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+        try:
+            if path == '/api/play':
+                serve_proxy(self, qs)
+                return
+            if path.startswith('/api/'):
+                data = self.route_api(path, qs)
+                self.send_json({'ok': True, **data})
+                return
+            self.serve_static(path)
+        except BiliError as e:
+            # An API request failed; for API send JSON, otherwise a plain error.
+            if path.startswith('/api/'):
+                self.send_json({'ok': False, 'code': str(e.code), 'message': e.message})
+            else:
+                self.send_error(500, e.message)
+        except BrokenPipeError:
+            pass
+        except Exception:
+            traceback.print_exc()
+            if path.startswith('/api/'):
+                self.send_json({'ok': False, 'code': 'internal', 'message': '本地服务内部错误'})
+            else:
+                self.send_error(500, 'internal error')
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        try:
+            if path == '/api/watch/start':
+                try:
+                    length = int(self.headers.get('Content-Length') or 0)
+                except ValueError:
+                    length = 0
+                if length > 100000:
+                    self.send_json({'ok': False, 'code': 'bad_request', 'message': '请求过大'})
+                    return
+                raw = self.rfile.read(length) if length > 0 else b'{}'
+                try:
+                    body = json.loads(raw.decode('utf-8'))
+                except Exception:
+                    body = {}
+                data = api_watch_start(body)
+                self.send_json({'ok': True, **data})
+                return
+            if path == '/api/watch/stop':
+                try:
+                    length = int(self.headers.get('Content-Length') or 0)
+                except ValueError:
+                    length = 0
+                raw = self.rfile.read(length) if length > 0 else b'{}'
+                try:
+                    body = json.loads(raw.decode('utf-8'))
+                except Exception:
+                    body = {}
+                self.send_json({'ok': True, **api_watch_stop(body.get('session') or '')})
+                return
+            self.send_error(404, 'not found')
+        except BrokenPipeError:
+            pass
+        except Exception:
+            traceback.print_exc()
+            self.send_json({'ok': False, 'code': 'internal', 'message': '本地服务内部错误'})
+
+    def serve_static(self, path):
+        entry = STATIC_FILES.get(path)
+        if not entry:
+            self.send_error(404, 'not found')
+            return
+        filename, ctype, long_cache = entry
+        full = os.path.join(ROOT, filename)
+        if not os.path.isfile(full):
+            self.send_error(404, 'not found')
+            return
+        with open(full, 'rb') as f:
+            body = f.read()
+        self.send_response(200)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'public, max-age=86400' if long_cache else 'no-cache')
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(body)
+
+    def route_api(self, path, qs):
+        if path == '/api/health':
+            return {'service': 'guiderun', 'time': int(time.time())}
+        if path == '/api/search':
+            kind = (qs.get('type') or ['user'])[0]
+            query = (qs.get('q') or [''])[0]
+            page = int((qs.get('page') or ['1'])[0] or 1)
+            return api_search(kind, query, page)
+        if path == '/api/up':
+            mid = (qs.get('mid') or [''])[0]
+            page = int((qs.get('page') or ['1'])[0] or 1)
+            order = (qs.get('order') or ['pubdate'])[0]
+            return api_up(mid, page, order, (qs.get('uname') or [''])[0])
+        if path == '/api/seasons':
+            mid = (qs.get('mid') or [''])[0]
+            page = int((qs.get('page') or ['1'])[0] or 1)
+            return api_seasons(mid, page)
+        if path == '/api/collection':
+            mid = (qs.get('mid') or [''])[0]
+            kind = (qs.get('kind') or ['season'])[0]
+            cid = (qs.get('id') or [''])[0]
+            page = int((qs.get('page') or ['1'])[0] or 1)
+            return api_collection(mid, kind, cid, page)
+        if path == '/api/video':
+            return fetch_video(bvid=(qs.get('bvid') or [''])[0] or None,
+                               aid=(qs.get('aid') or [''])[0] or None)
+        if path == '/api/nodes':
+            bvid = (qs.get('bvid') or [''])[0]
+            cid = (qs.get('cid') or [''])[0] or None
+            page = int((qs.get('page') or ['1'])[0] or 1)
+            if not bvid:
+                raise BiliError('bad_request', '缺少 bvid')
+            return api_nodes(bvid, cid, page)
+        if path == '/api/watch/available':
+            return api_watch_available()
+        if path == '/api/watch/status':
+            return api_watch_status((qs.get('session') or [''])[0])
+        raise BiliError('notfound', '接口不存在')
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def main():
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
+    httpd = Server((HOST, port), Handler)
+    print('GuideRun: http://%s:%d/' % (HOST, port), flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+
+
+if __name__ == '__main__':
+    main()

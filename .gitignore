@@ -1,0 +1,17 @@
+# runtime / user data (not in repo)
+.venv/
+runtime/
+data/
+logs/
+__pycache__/
+*.pyc
+*.log
+config.ini
+跟跑助手.exe
+guiderun.exe
+*.dll
+*.pdb
+shell/cdp_*.js
+shell/*.png
+shell/*.js
+.edge-test*/
