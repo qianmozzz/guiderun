@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """GuideRun local server.
 
 Serves the static PWA and a small Bilibili bridge:
@@ -1367,6 +1367,7 @@ def gen_douyin_info(vid):
     out = {'source': 'douyin', 'aweme_id': str(item.get('aweme_id') or vid),
            'title': ((desc.split('\n')[0] if desc else '抖音视频')[:80]),
            'desc': desc[:2000], 'author': author, 'cover': cover,
+           'author_sec_uid': str((item.get('author') or {}).get('sec_uid') or ''),
            'duration': duration, 'urls': urls[:4], 'url': (urls[0] if urls else ''),
            'nodes': nodes}
     cache_set(key, out, 1800)
@@ -1388,6 +1389,121 @@ def api_douyin_parse(text):
     if not vid:
         raise BiliError('bad_request', '无法从链接里取出视频 id')
     return gen_douyin_info(vid)
+
+
+DY_PC_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+            '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
+DY_BASE_PARAMS = {
+    'device_platform': 'webapp', 'aid': '6383', 'channel': 'channel_pc_web',
+    'pc_client_type': '1', 'version_code': '170400', 'version_name': '17.4.0',
+    'cookie_enabled': 'true', 'platform': 'PC', 'screen_width': '1440',
+    'screen_height': '900', 'browser_language': 'zh-CN', 'browser_platform': 'Win32',
+    'browser_name': 'Chrome', 'browser_version': '131.0.0.0', 'browser_online': 'true',
+    'engine_name': 'Blink', 'engine_version': '131.0.0.0', 'os_name': 'Windows',
+    'os_version': '10', 'cpu_core_num': '8', 'device_memory': '8', 'downlink': '10',
+    'effective_type': '4g', 'round_trip_time': '50',
+}
+
+
+def _dy_pc_session():
+    s = requests.Session()
+    s.headers.update({'User-Agent': DY_PC_UA, 'Referer': 'https://www.douyin.com/',
+                      'Accept-Language': 'zh-CN,zh;q=0.9'})
+    ck = (os.environ.get('DOUYIN_COOKIE') or '').strip() or _cfg_value('douyin', 'cookie')
+    if ck:
+        for part in ck.split(';'):
+            if '=' in part:
+                k, v = part.split('=', 1)
+                try:
+                    s.cookies.set(k.strip(), v.strip(), domain='.douyin.com')
+                except Exception:
+                    pass
+    return s
+
+
+def _dy_sign(params):
+    tools_dir = os.path.join(ROOT, 'tools', 'dy_abogus')
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    try:
+        from abogus import ABogus
+    except Exception as e:
+        raise BiliError('dy_sign', '缺少 a_bogus 签名模块（tools/dy_abogus/abogus.py 或 gmssl）：%s' % str(e)[:60])
+    p = dict(params)
+    p['a_bogus'] = ABogus(DY_PC_UA).generate_a_bogus(p)
+    return p
+
+
+def _dy_norm_brief(it):
+    desc = str(it.get('desc') or '').strip()
+    video = it.get('video') or {}
+    cover = ''
+    cl = ((video.get('cover') or {}).get('url_list') or [])
+    if cl:
+        cover = str(cl[0])
+    urls = _dy_play_urls(it)
+    try:
+        dur = int(video.get('duration') or 0) // 1000
+    except (TypeError, ValueError):
+        dur = 0
+    return {'source': 'douyin', 'aweme_id': str(it.get('aweme_id') or ''),
+            'title': (desc[:90] or '抖音视频'), 'desc': desc[:300],
+            'author': ((it.get('author') or {}).get('nickname') or ''),
+            'cover': cover, 'duration': dur, 'url': (urls[0] if urls else '')}
+
+
+def api_douyin_search(q, cursor=0):
+    q = str(q or '').strip()
+    if not q:
+        raise BiliError('bad_request', '缺少搜索词')
+    s = _dy_pc_session()
+    p = dict(DY_BASE_PARAMS)
+    p.update({'search_channel': 'aweme_video_web', 'keyword': q, 'search_source': 'normal_search',
+              'query_correct_type': '1', 'is_filter_search': '0', 'from_group_id': '',
+              'offset': str(int(cursor or 0)), 'count': '10'})
+    p = _dy_sign(p)
+    try:
+        r = s.get('https://www.douyin.com/aweme/v1/web/general/search/single/', params=p, timeout=20)
+    except requests.RequestException:
+        raise BiliError('network', '连接抖音失败')
+    if r.status_code != 200:
+        raise BiliError('dy_http', '抖音返回 HTTP %d（多半要在 config.ini [douyin] 填 cookie）' % r.status_code)
+    try:
+        j = r.json()
+    except Exception:
+        raise BiliError('json', '抖音返回了非 JSON 数据')
+    sc = j.get('status_code') or 0
+    if sc != 0:
+        raise BiliError('dy_%s' % sc, (j.get('status_msg') or ('抖音搜索失败(%s)' % sc)) + '；需在 config.ini [douyin] cookie 填登录后的 Cookie')
+    items = []
+    for d in (j.get('data') or []):
+        aw = d.get('aweme_info') or d
+        if isinstance(aw, dict) and aw.get('aweme_id'):
+            items.append(_dy_norm_brief(aw))
+    return {'items': items, 'cursor': j.get('cursor') or 0, 'has_more': bool(j.get('has_more'))}
+
+
+def api_douyin_user(sec_uid, cursor=0):
+    sec = str(sec_uid or '').strip()
+    if not sec:
+        raise BiliError('bad_request', '缺少 sec_uid')
+    s = _dy_pc_session()
+    p = dict(DY_BASE_PARAMS)
+    p.update({'sec_user_id': sec, 'count': '18', 'max_cursor': str(int(cursor or 0))})
+    p = _dy_sign(p)
+    try:
+        r = s.get('https://www.douyin.com/aweme/v1/web/aweme/post/', params=p, timeout=20)
+    except requests.RequestException:
+        raise BiliError('network', '连接抖音失败')
+    if r.status_code != 200:
+        raise BiliError('dy_http', '抖音返回 HTTP %d（多半要在 config.ini [douyin] 填 cookie，需含 UIFID）' % r.status_code)
+    try:
+        j = r.json()
+    except Exception:
+        raise BiliError('json', '抖音返回了非 JSON 数据')
+    items = [_dy_norm_brief(x) for x in (j.get('aweme_list') or [])]
+    return {'sec_uid': sec, 'items': items, 'max_cursor': j.get('max_cursor') or 0,
+            'has_more': bool(j.get('has_more'))}
 
 
 def serve_dy_proxy(handler, qs):
@@ -1905,6 +2021,10 @@ class Handler(BaseHTTPRequestHandler):
             return api_update_check()
         if path == '/api/douyin':
             return api_douyin_parse((qs.get('url') or [''])[0])
+        if path == '/api/douyin/search':
+            return api_douyin_search((qs.get('q') or [''])[0], (qs.get('cursor') or ['0'])[0])
+        if path == '/api/douyin/user':
+            return api_douyin_user((qs.get('sec_uid') or [''])[0], (qs.get('cursor') or ['0'])[0])
         if path == '/api/search':
             kind = (qs.get('type') or ['user'])[0]
             query = (qs.get('q') or [''])[0]

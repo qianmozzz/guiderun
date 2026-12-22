@@ -119,6 +119,10 @@
 - 服务端用 `iesdouyin.com` 分享页里的 `window._ROUTER_DATA` 解析（免登录）：标题 / 作者 / 封面 / 时长 / 播放地址（`playwm` 换成 `play` 去水印）；视频经本地 `/api/dyplay` 代理播放，支持 Range 拖动。
 - 抖音没有弹幕和字幕：节点只从简介里的时间轴行来（有就自动生成，没有就手动「＋ 步骤」）；跟随暂停 / 自动续播 / 自动连播 / 小窗对抖音攻略同样可用。
 - 接口：`GET /api/douyin?url=<链接>` 返回 JSON；`GET /api/dyplay?id=<aweme_id>` 返回视频流。实测：`https://www.douyin.com/video/6963263655114722595` → 15 秒、1 条播放流、`dyplay` HEAD 200 `video/mp4` + `Accept-Ranges: bytes`。
+- **搜索 / UP 投稿**：`GET /api/douyin/search?q=<词>`、`GET /api/douyin/user?sec_uid=<用户>`，用内置纯 Python `a_bogus` 签名（`tools/dy_abogus/abogus.py`，来源 amxsa/douyin_abogus_python，依赖 `gmssl`，已打进便携运行时）。这两个接口抖音要求登录态：在 `config.ini` 的 `[douyin] cookie =` 填浏览器登录后 douyin.com 请求的整段 Cookie（含 sessionid、UIFID）；没填时页面会提示「需填 Cookie」。没 cookie 也能用视频链接解析（分享页免登录）。
+- 共用一个搜索框：在「搜攻略视频」里搜一次，结果下方会追加「抖音」分区（有 cookie 时）。
+
+
 
 ## macOS / Linux
 

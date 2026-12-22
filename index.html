@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -2657,6 +2657,56 @@ function makeVideoCard(v) {
   return card;
 }
 
+function makeDouyinCard(v) {
+  const card = mkEl('button', 'hub-card');
+  card.type = 'button';
+  const img = mkImg(v.cover, 'hub-cover', '');
+  const main = mkEl('div', 'hub-video-main');
+  main.appendChild(mkEl('div', 'hub-video-title', v.title || '抖音视频'));
+  const meta = [];
+  if (v.duration) meta.push(fmtTime(v.duration));
+  if (meta.length) main.appendChild(mkEl('div', 'hub-video-meta', meta.join(' · ')));
+  if (v.author) main.appendChild(mkEl('div', 'hub-video-author', '抖音：' + v.author));
+  card.appendChild(img);
+  card.appendChild(main);
+  card.addEventListener('click', () => douyinOpen('https://www.douyin.com/video/' + v.aweme_id));
+  return card;
+}
+
+async function douyinSearch(q, cursor) {
+  const st = hub.search;
+  st.loading = true;
+  st.error = '';
+  renderHub();
+  try {
+    const d = await apiJson('/api/douyin/search?q=' + encodeURIComponent(q) + '&cursor=' + (cursor || 0));
+    st.items = cursor ? st.items.concat(d.items || []) : (d.items || []);
+    st.page = cursor ? 2 : 1;
+  } catch (e) {
+    st.error = e.message || '抖音搜索失败';
+  }
+  st.loading = false;
+  if (hub.view === 'search') renderHub();
+}
+
+async function douyinUserOpen(text) {
+  const m = String(text || '').match(/douyin\.com\/user\/([A-Za-z0-9_\-]+)/);
+  if (!m) { toast('没找到抖音用户链接'); return; }
+  const st = hub.search;
+  st.loading = true;
+  st.error = '';
+  renderHub();
+  try {
+    const d = await apiJson('/api/douyin/user?sec_uid=' + encodeURIComponent(m[1]));
+    st.items = d.items || [];
+    st.page = 1;
+  } catch (e) {
+    st.error = e.message || '抖音用户作品失败';
+  }
+  st.loading = false;
+  if (hub.view === 'search') renderHub();
+}
+
 function makeSeasonCard(item) {
   const card = mkEl('button', 'hub-season');
   card.type = 'button';
@@ -2691,6 +2741,12 @@ function renderHubResults() {
       for (const item of st.items) {
         box.appendChild(hub.tab === 'user' ? makeUserCard(item) : makeVideoCard(item));
       }
+      if (hub.tab === 'video' && Array.isArray(st.douyin) && st.douyin.length) {
+        box.appendChild(mkEl('div', 'hub-subhead', '抖音（' + st.douyin.length + '）'));
+        st.douyin.forEach((x) => box.appendChild(makeDouyinCard(x)));
+      }
+    } else {
+      for (const item of st.items) box.appendChild(makeDouyinCard(item));
     }
     more = !st.loading && !st.error && st.page > 0 && st.page < st.totalPages;
   } else if (hub.view === 'up') {
@@ -2814,6 +2870,16 @@ async function doHubSearch(page) {
     st.page = data.page || page;
     st.totalPages = data.totalPages || 0;
     st.total = data.total || 0;
+    if (page === 1 && hub.tab === 'video') {
+      st.douyin = [];
+      st.douyinError = '';
+      try {
+        const dd = await apiJson('/api/douyin/search?q=' + encodeURIComponent(q));
+        st.douyin = dd.items || [];
+      } catch (e2) {
+        st.douyinError = e2.message || '抖音搜索不可用';
+      }
+    }
   } catch (e) {
     st.error = e.message || '搜索失败';
   }
@@ -3425,7 +3491,13 @@ function bind() {
   $('#hubSearch').addEventListener('click', () => {
     hub.query = ($('#hubQuery').value || '').trim();
     if (hub.tab === 'douyin') {
-      douyinOpen(hub.query);
+      const qy = hub.query;
+      if (/^https?:\/\/.*douyin\.com\/user\//.test(qy)) { douyinUserOpen(qy); return; }
+      if (/^https?:\/\/(v\.)?douyin\.com\//.test(qy) || /^\d{15,25}$/.test(qy) || /douyin\.com/.test(qy)) {
+        if (/douyin\.com\/(video|shipin|note)\//.test(qy) || /v\.douyin\.com/.test(qy) || /^\d{15,25}$/.test(qy)) { douyinOpen(qy); return; }
+      }
+      hub.search = { loading: false, items: [], page: 0, totalPages: 0, total: 0, error: '' };
+      douyinSearch(qy, 0);
       return;
     }
     hub.search = { loading: false, items: [], page: 0, totalPages: 0, total: 0, error: '' };
