@@ -1,4 +1,4 @@
-﻿const CACHE = 'guiderun-pc-v5';
+﻿const CACHE = 'guiderun-pc-v6';
 const CORE = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {

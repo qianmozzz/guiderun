@@ -44,7 +44,7 @@ except Exception:  # watch features report unavailable, the rest still works
 ROOT = os.path.dirname(os.path.abspath(__file__))
 HOST = os.environ.get('HOST', '127.0.0.1')
 PORT = int(os.environ.get('PORT', '8765'))
-APP_VERSION = '1.2.2'
+APP_VERSION = '1.2.3'
 
 UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
@@ -406,11 +406,14 @@ def api_login_start(body):
 _login_check_cache = {'t': 0.0, 'data': None}
 
 
-def api_login_check():
-    """启动时检查 B 站 / 抖音登录态（60 秒缓存）。"""
+def api_login_check(force=False):
+    """检查 B 站 / 抖音登录态（默认 60 秒缓存，force=True 强制刷新）。"""
     now = time.time()
-    if _login_check_cache['data'] and now - _login_check_cache['t'] < 60:
-        return _login_check_cache['data']
+    if not force and _login_check_cache['data'] and now - _login_check_cache['t'] < 60:
+        cached = dict(_login_check_cache['data'])
+        cached['cached'] = True
+        cached['ageSec'] = int(now - _login_check_cache['t'])
+        return cached
     out = {'bilibili': {'configured': False, 'loggedIn': False, 'name': '', 'message': ''},
            'douyin': {'configured': False, 'loggedIn': False, 'message': ''}}
     # B 站：有 SESSDATA 就调 nav 看 isLogin
@@ -446,7 +449,10 @@ def api_login_check():
             out['douyin']['message'] = '检查抖音登录态失败'
     data = {'ok': True, **out}
     _login_check_cache.update(t=now, data=data)
-    return data
+    fresh = dict(data)
+    fresh['cached'] = False
+    fresh['checkedAt'] = int(now)
+    return fresh
 
 
 def api_login_status(name):
@@ -2955,7 +2961,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/login/status':
             return api_login_status((qs.get('platform') or [''])[0])
         if path == '/api/login/check':
-            return api_login_check()
+            force = (qs.get('refresh') or ['0'])[0] in ('1', 'true', 'yes')
+            return api_login_check(force)
         if path == '/api/search':
             kind = (qs.get('type') or ['user'])[0]
             query = (qs.get('q') or [''])[0]
