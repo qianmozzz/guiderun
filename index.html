@@ -548,6 +548,7 @@ dialog.sheet.wide{width:min(780px, calc(100vw - 16px))}
       <button id="btnLoginDouyin" class="btn">抖音登录（扫码，保存 Cookie）</button>
       <button id="btnLoginBili" class="btn">B 站登录（扫码，保存 SESSDATA）</button>
       <button id="btnVerifyDouyin" class="btn">抖音验证（过滑块，之后能搜索）</button>
+      <button id="btnProbeDouyin" class="btn">检查抖音验证过没过</button>
       <button id="btnRefreshLogin" class="btn">刷新登录状态</button>
       <p class="hint" id="loginStatusText"></p>
       <button id="btnDeleteGuide" class="btn danger">删除当前攻略</button>
@@ -3505,8 +3506,28 @@ function bind() {
     try {
       const r = await apiPostJson('/api/douyin/verify/start', {});
       toast(r.message || '已打开抖音验证窗口，过完验证码后回来说一声');
+      GU_VERIFY_TIMER = setInterval(async () => {
+        try {
+          const p = await apiJson('/api/douyin/verify/probe');
+          if (p.state === 'ok') {
+            clearInterval(GU_VERIFY_TIMER);
+            toast('抖音验证已通过（窗口里出搜索结果了），现在可以搜抖音了');
+            checkLoginState(true, true);
+          } else if (p.state === 'closed') {
+            clearInterval(GU_VERIFY_TIMER);
+          }
+        } catch (e) { /* keep polling */ }
+      }, 4000);
     } catch (e) {
       toast('打开抖音验证窗口失败：' + e.message);
+    }
+  });
+  $('#btnProbeDouyin').addEventListener('click', async () => {
+    try {
+      const p = await apiJson('/api/douyin/verify/probe');
+      toast('抖音验证状态：' + (p.message || p.state));
+    } catch (e) {
+      toast('探测失败：' + e.message);
     }
   });
   $('#btnFeedback').addEventListener('click', openFeedback);
@@ -3649,7 +3670,7 @@ function bind() {
 }
 
 /* ---------- 版本更新检查 & 问题反馈 ---------- */
-let GU_VERSION = '1.2.4';
+let GU_VERSION = '1.2.5';
 let GU_REPO = '';
 let GU_UPDATE_SHOWN = false;
 
@@ -3773,6 +3794,7 @@ async function loadAppInfo() {
 }
 
 let GU_LOGIN_TOASTED = false;
+let GU_VERIFY_TIMER = null;
 
 async function checkLoginState(silent, force) {
   const el = $('#loginStatusText');

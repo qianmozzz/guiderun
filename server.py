@@ -44,7 +44,7 @@ except Exception:  # watch features report unavailable, the rest still works
 ROOT = os.path.dirname(os.path.abspath(__file__))
 HOST = os.environ.get('HOST', '127.0.0.1')
 PORT = int(os.environ.get('PORT', '8765'))
-APP_VERSION = '1.2.4'
+APP_VERSION = '1.2.5'
 
 UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
@@ -2409,6 +2409,51 @@ def api_douyin_verify_stop():
     return {'state': 'idle'}
 
 
+def api_douyin_verify_probe():
+    """探测「抖音验证」窗口现在到底是什么状态：出了搜索结果？还是还在验证码页？"""
+    proc = _DY_BROWSER.get('proc')
+    port = _DY_BROWSER.get('port') or 0
+    if not (proc and proc.poll() is None and port):
+        return {'state': 'closed', 'message': '验证窗口没开（先点「抖音验证」）', 'results': 0}
+    try:
+        ws = _cdp_connect(port)
+    except BiliError:
+        return {'state': 'closed', 'message': '连不上验证窗口（可能刚被关掉）', 'results': 0}
+    expr = ("(function(){"
+            "var t=document.title||'';"
+            "var body=(document.body?document.body.innerText:'').slice(0,400);"
+            "var items=document.querySelectorAll('li[data-e2e=\"search-result-item\"],"
+            "[data-e2e=\"scroll-list\"] li, ul li a[href*=\"/video/\"]').length;"
+            "var cap=/验证|滑块|拖动|安全验证/.test(t+body);"
+            "return JSON.stringify({title:t,items:items,captcha:cap,"
+            "url:location.href.slice(0,120),head:body.replace(/\\s+/g,' ').slice(0,120)});"
+            "})()")
+    try:
+        _cdp_send(ws, 1, 'Runtime.enable')
+        _cdp_wait_result(ws, 1)
+        _cdp_send(ws, 2, 'Runtime.evaluate', {'expression': expr, 'returnByValue': True})
+        res = _cdp_wait_result(ws, 2, 12) or {}
+        val = ((res.get('result') or {}).get('value')) or '{}'
+        info = json.loads(val)
+    except Exception as e:
+        return {'state': 'unknown', 'message': '读取窗口失败：%s' % str(e)[:60], 'results': 0}
+    finally:
+        try:
+            ws.close()
+        except Exception:
+            pass
+    title = str(info.get('title') or '')
+    items = int(info.get('items') or 0)
+    if '验证码' in title or (info.get('captcha') and items == 0):
+        return {'state': 'captcha', 'results': items, 'title': title,
+                'message': '还在验证码页：请在窗口里把滑块/图片验证做完'}
+    if items > 0:
+        return {'state': 'ok', 'results': items, 'title': title,
+                'message': '已通过验证：窗口里能出搜索列表了（%d 条），保持窗口开着就能搜' % items}
+    return {'state': 'unknown', 'results': items, 'title': title,
+            'message': '窗口开着但没看到搜索列表，标题：%s' % (title[:40] or '(空)')}
+
+
 def serve_dy_proxy(handler, qs):
     vid = (qs.get('id') or [''])[0].strip()
     urls = []
@@ -2973,6 +3018,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise
         if path == '/api/douyin/verify/status':
             return api_douyin_verify_status()
+        if path == '/api/douyin/verify/probe':
+            return api_douyin_verify_probe()
         if path == '/api/login/status':
             return api_login_status((qs.get('platform') or [''])[0])
         if path == '/api/login/check':
