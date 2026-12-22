@@ -1,6 +1,7 @@
 # runtime / user data (not in repo)
 .venv/
 runtime/
+tesseract/
 data/
 logs/
 __pycache__/

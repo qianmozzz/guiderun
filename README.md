@@ -9,7 +9,8 @@
 - 关闭窗口 = **收进托盘**，本地服务继续跑；右键托盘图标可「退出并停止服务」。
 - 托盘菜单还有「在系统浏览器打开（置顶小窗）」「重启本地服务」。
 - 程序自带便携 Python 运行时（`runtime\python`，约 61MB），**不需要另装 Python**。
-- 只想要「自动续播/OCR」时才需要 **Tesseract 5.x**：装到默认路径，或把 portable 放在程序目录 `tesseract\tesseract.exe`；没有 Tesseract 时其余功能照常。
+- 发布包（guiderun-pc-win64.zip）**已自带 Tesseract 5.x 和中文模型**：解压即用，`tesseract\tesseract.exe` 随包，免安装。从源码/仓库跑才需要自备 Tesseract（装到默认路径或放到 `tesseract\tesseract.exe`）；没有 Tesseract 时只有「自动续播/OCR」不可用，其余照常。
+- 只有 Windows 的 WebView2 Runtime 用系统自带的（Win11 默认有；缺失时外壳会提示改用系统浏览器打开）。
 - 独立于任何别的程序运行：关掉你用来编辑/调试的编辑器不影响它；它自己拉起并守护 `server_pc.py`（20 秒看门狗，挂了自动重启）。
 - 外壳源码 `shell\Program.cs`，重建脚本 `shell\build.ps1`。
 
@@ -145,7 +146,7 @@ chmod +x start.sh
 - 目录：`跟跑助手.exe`（桌面外壳）、`shell\Program.cs`（外壳源码）、`server.py` / `server_pc.py` / `index.html`（应用本体）、`runtime\python\`（便携 Python 运行时，发布包含，**不入库**）、`tessdata\`、`config.example.ini`。
 - 构建外壳：把 Microsoft.Web.WebView2 NuGet 包里的 `Microsoft.Web.WebView2.Core.dll`、`Microsoft.Web.WebView2.WinForms.dll`、`WebView2Loader.dll` 放到根目录，然后 `powershell -ExecutionPolicy Bypass -File shell\build.ps1`（需要 Windows 自带的 .NET Framework 4.x `csc.exe`），产出 `跟跑助手.exe`。
 - 打包便携运行：把 Python 3.10+ 的 `Lib` / `DLLs` / `python.exe` / `python315.dll` / `vcruntime*.dll` 拷成 `runtime\python\`，再把 `requests` `certifi` `charset_normalizer` `idna` `urllib3` `PIL` `mss` 拷进 `runtime\python\Lib\site-packages\`。
-- OCR：装 Tesseract 5.x，或把 portable tesseract 放在 `tesseract\tesseract.exe`（程序会自动找）。中文模型用自带的 `tessdata\chi_sim.traineddata`。
+- OCR：发布包自带 `tesseract\`（Tesseract 5.4 运行时 + 全部 DLL，约 160MB，Apache-2.0，许可见 `tesseract\LICENSE-tesseract.txt`；不入库，只进发布包）；从源码跑可装 Tesseract 5.x，或放 portable 到 `tesseract\tesseract.exe`（程序会自动找）。中文模型用自带的 `tessdata\chi_sim.traineddata`。
 - 配置：复制 `config.example.ini` 为 `config.ini`；`config.ini` 里有你的 B 站 SESSDATA（如果在用字幕源），**已被 .gitignore 排除**，不要提交。
 - 许可证：MIT（见 `LICENSE`）；`tessdata\chi_sim.traineddata` 来自 Tesseract，Apache-2.0（见 `tessdata\LICENSE-chi_sim.txt`）。
 
@@ -155,4 +156,4 @@ chmod +x start.sh
 - 置顶小窗和屏幕采集都受系统限制：独占全屏游戏无法被覆盖；macOS 需要屏幕录制权限；Wayland 可能不支持。
 - 自动续播是 OCR 文字匹配，不是游戏状态读取；会有误判/漏判。
 - 暂未做全局热键、点击穿透、自动避让或自动点击游戏。
-- 独立桌面应用（跟跑助手.exe，内嵌 WebView2）不需要装 Python；只有 Tesseract OCR 仍要另外装。仍保留 `run.bat` + 浏览器方式用于开发/调试。
+- 独立桌面应用（跟跑助手.exe，内嵌 WebView2）自带便携 Python、Tesseract 和中文模型，整包解压双击即可（仅 WebView2 Runtime 用系统自带的）。仍保留 `run.bat` + 浏览器方式用于开发/调试。
