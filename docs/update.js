@@ -1,1 +1,1 @@
-window.__GUIRUN_UPDATE && window.__GUIRUN_UPDATE({"version":"1.1.0","url":"https://github.com/OWNER/guiderun/releases/latest","size":84879193,"sha256":"de88312fe7b3373f0c764faacaf94b1a1b79a1263b4e82d624db4b352a2944ea","note":"1.1.0：独立桌面应用、自动更新检查、问题反馈"});
+window.__GUIRUN_UPDATE && window.__GUIRUN_UPDATE({"version":"1.1.0","url":"https://github.com/qianmozzz/guiderun/releases/latest","size":84879193,"sha256":"de88312fe7b3373f0c764faacaf94b1a1b79a1263b4e82d624db4b352a2944ea","note":"1.1.0 release"});
