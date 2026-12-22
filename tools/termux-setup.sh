@@ -17,7 +17,7 @@ pkg install -y python git tesseract
 cd "$(dirname "$0")/.."
 
 # 手机端只需 requests + Pillow；mss 只能在桌面 X11 用，跳过
-python -m pip install --disable-pip-version-check requests Pillow gmssl || true
+python -m pip install --disable-pip-version-check requests Pillow gmssl websocket-client || true
 
 echo "启动跟跑助手： http://127.0.0.1:${PORT}/  （用手机浏览器打开；关掉 Termux 会话即停）"
 echo "提示：手机拿不到屏幕内容，自动续播(识屏OCR)不可用，节点暂停后点「已收集，继续」即可。"

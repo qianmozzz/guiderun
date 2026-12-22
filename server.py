@@ -199,6 +199,228 @@ def _cfg_value(section, key):
         return ''
 
 
+def _set_cfg_value(section, key, value):
+    """把 config.ini 里 [section] 的 key 改成 value（保留注释与其它行）。"""
+    path = os.path.join(ROOT, 'config.ini')
+    value = str(value or '').replace('\r', ' ').replace('\n', ' ').strip()
+    lines = []
+    try:
+        with open(path, 'r', encoding='utf-8-sig') as f:
+            lines = f.read().splitlines()
+    except Exception:
+        lines = []
+    cur = ''
+    done = False
+    out = []
+    for line in lines:
+        s = line.strip()
+        if s.startswith('[') and s.endswith(']'):
+            if cur == section and not done:
+                out.append('%s = %s' % (key, value))
+                done = True
+            cur = s[1:-1].strip()
+            out.append(line)
+            continue
+        if cur == section and not done and not s.startswith('#') and not s.startswith(';'):
+            if re.match(r'^\s*' + re.escape(key) + r'\s*=', line):
+                out.append('%s = %s' % (key, value))
+                done = True
+                continue
+        out.append(line)
+    if not done:
+        has = any(x.strip() == '[%s]' % section for x in out)
+        if not has:
+            out.append('')
+            out.append('[%s]' % section)
+        out.append('%s = %s' % (key, value))
+    try:
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(out) + '\n')
+        return True
+    except Exception:
+        return False
+
+
+_LOGIN = {'platform': '', 'state': 'idle', 'message': '', 'proc': None, 'profile': '',
+          'port': 0, 'deadline': 0, 'stop': False}
+_LOGIN_LOCK = threading.Lock()
+
+
+def _edge_exe():
+    for p in (r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+              r'C:\Program Files\Microsoft\Edge\Application\msedge.exe'):
+        if os.path.isfile(p):
+            return p
+    return shutil.which('msedge') or shutil.which('microsoft-edge') or ''
+
+
+def _free_port():
+    import socket
+    s = socket.socket()
+    try:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+    finally:
+        s.close()
+
+
+def _cdp_cookies(port):
+    """通过 CDP（websocket-client）读取浏览器里的 cookie。"""
+    try:
+        import websocket
+    except Exception:
+        return []
+    ws_url = ''
+    try:
+        r = requests.get('http://127.0.0.1:%d/json' % port, timeout=2)
+        for t in r.json():
+            if t.get('type') == 'page' and t.get('webSocketDebuggerUrl'):
+                ws_url = t['webSocketDebuggerUrl']
+                break
+    except Exception:
+        return []
+    if not ws_url:
+        return []
+    ws = None
+    try:
+        ws = websocket.create_connection(ws_url, timeout=5, suppress_origin=True)
+        ws.send(json.dumps({'id': 1, 'method': 'Network.enable'}))
+        ws.recv()
+        ws.send(json.dumps({'id': 2, 'method': 'Network.getAllCookies'}))
+        for _ in range(8):
+            m = json.loads(ws.recv())
+            if m.get('id') == 2:
+                return (m.get('result') or {}).get('cookies') or []
+    except Exception:
+        return []
+    finally:
+        try:
+            if ws:
+                ws.close()
+        except Exception:
+            pass
+    return []
+
+
+def _login_platform_spec(name):
+    if name == 'douyin':
+        return {'url': 'https://www.douyin.com/', 'section': 'douyin', 'key': 'cookie',
+                'match': lambda c: 'douyin' in (c.get('domain') or '')}
+    if name == 'bilibili':
+        return {'url': 'https://passport.bilibili.com/login', 'section': 'bili', 'key': 'sessdata',
+                'match': lambda c: 'bilibili' in (c.get('domain') or '')}
+    return None
+
+
+def _login_cleanup():
+    proc = _LOGIN.get('proc')
+    try:
+        if proc and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                proc.kill()
+    except Exception:
+        pass
+    prof = _LOGIN.get('profile')
+    if prof:
+        shutil.rmtree(prof, ignore_errors=True)
+    with _LOGIN_LOCK:
+        _LOGIN.update(proc=None, profile='')
+
+
+def _login_worker(name):
+    spec = _login_platform_spec(name)
+    if not spec:
+        return
+    port = _LOGIN.get('port') or 0
+    try:
+        while time.time() < _LOGIN.get('deadline', 0) and not _LOGIN.get('stop'):
+            cookies = [c for c in _cdp_cookies(port) if spec['match'](c)]
+            if name == 'douyin':
+                ok = any((c.get('name') or '') in ('sessionid', 'sessionid_ss') and (c.get('value') or '')
+                         for c in cookies)
+                if ok:
+                    val = '; '.join('%s=%s' % (c.get('name'), c.get('value')) for c in cookies)
+                    if _set_cfg_value(spec['section'], spec['key'], val):
+                        with _LOGIN_LOCK:
+                            _LOGIN.update(state='ok', message='登录成功，已保存抖音 Cookie')
+                    else:
+                        with _LOGIN_LOCK:
+                            _LOGIN.update(state='error', message='写 config.ini 失败')
+                    break
+            elif name == 'bilibili':
+                sess = ''
+                for c in cookies:
+                    if (c.get('name') or '') == 'SESSDATA' and (c.get('value') or ''):
+                        sess = c['value']
+                        break
+                if sess:
+                    if _set_cfg_value(spec['section'], spec['key'], sess):
+                        with _LOGIN_LOCK:
+                            _LOGIN.update(state='ok', message='登录成功，已保存 B 站 SESSDATA')
+                    else:
+                        with _LOGIN_LOCK:
+                            _LOGIN.update(state='error', message='写 config.ini 失败')
+                    break
+            time.sleep(2)
+        else:
+            with _LOGIN_LOCK:
+                if _LOGIN.get('state') == 'running':
+                    _LOGIN.update(state='timeout', message='等待登录超时（5 分钟）')
+    finally:
+        _login_cleanup()
+
+
+def api_login_start(body):
+    name = str((body or {}).get('platform') or '').strip().lower()
+    spec = _login_platform_spec(name)
+    if not spec:
+        raise BiliError('bad_request', '未知平台')
+    edge = _edge_exe()
+    if not edge:
+        raise BiliError('no_edge', '找不到 Edge（需要 Edge 来弹登录窗口）')
+    with _LOGIN_LOCK:
+        if _LOGIN.get('state') == 'running':
+            _LOGIN['stop'] = True
+    time.sleep(0.3)
+    port = _free_port()
+    prof = tempfile.mkdtemp(prefix='guiderun-login-')
+    args = [edge, '--remote-debugging-port=%d' % port, '--user-data-dir=' + prof,
+            '--no-first-run', '--no-default-browser-check', '--remote-allow-origins=*',
+            '--new-window', spec['url']]
+    try:
+        proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as e:
+        shutil.rmtree(prof, ignore_errors=True)
+        raise BiliError('no_edge', '启动 Edge 失败：' + str(e)[:80])
+    with _LOGIN_LOCK:
+        _LOGIN.update(platform=name, state='running', message='已打开登录窗口，请在窗口里完成登录…',
+                      proc=proc, profile=prof, port=port, deadline=time.time() + 300, stop=False)
+    threading.Thread(target=_login_worker, args=(name,), daemon=True).start()
+    return {'platform': name, 'state': 'running', 'message': _LOGIN['message']}
+
+
+def api_login_status(name):
+    with _LOGIN_LOCK:
+        if name and _LOGIN.get('platform') and name != _LOGIN.get('platform'):
+            return {'state': 'idle', 'message': ''}
+        return {'state': _LOGIN.get('state') or 'idle', 'message': _LOGIN.get('message') or ''}
+
+
+def api_login_cancel(body):
+    name = str((body or {}).get('platform') or '').strip().lower()
+    with _LOGIN_LOCK:
+        if name and name != _LOGIN.get('platform'):
+            return {'state': 'idle'}
+        _LOGIN['stop'] = True
+        if _LOGIN.get('state') == 'running':
+            _LOGIN['state'] = 'stopped'
+    _login_cleanup()
+    return {'state': 'stopped'}
+
+
 def _ver_tuple(v):
     return tuple(int(x) for x in re.findall(r'\d+', str(v or '0'))[:4])
 
@@ -1969,6 +2191,24 @@ class Handler(BaseHTTPRequestHandler):
                     body = {}
                 self.send_json({'ok': True, **api_watch_stop(body.get('session') or '')})
                 return
+            if path in ('/api/login/start', '/api/login/cancel'):
+                try:
+                    length = int(self.headers.get('Content-Length') or 0)
+                except ValueError:
+                    length = 0
+                raw = self.rfile.read(length) if length > 0 else b'{}'
+                try:
+                    body = json.loads(raw.decode('utf-8'))
+                except Exception:
+                    body = {}
+                try:
+                    if path == '/api/login/start':
+                        self.send_json({'ok': True, **api_login_start(body)})
+                    else:
+                        self.send_json({'ok': True, **api_login_cancel(body)})
+                except BiliError as e:
+                    self.send_json({'ok': False, 'code': str(e.code), 'message': e.message})
+                return
             if path == '/api/feedback':
                 try:
                     length = int(self.headers.get('Content-Length') or 0)
@@ -2025,6 +2265,8 @@ class Handler(BaseHTTPRequestHandler):
             return api_douyin_search((qs.get('q') or [''])[0], (qs.get('cursor') or ['0'])[0])
         if path == '/api/douyin/user':
             return api_douyin_user((qs.get('sec_uid') or [''])[0], (qs.get('cursor') or ['0'])[0])
+        if path == '/api/login/status':
+            return api_login_status((qs.get('platform') or [''])[0])
         if path == '/api/search':
             kind = (qs.get('type') or ['user'])[0]
             query = (qs.get('q') or [''])[0]

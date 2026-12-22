@@ -545,6 +545,8 @@ dialog.sheet.wide{width:min(780px, calc(100vw - 16px))}
       <button id="btnHelp" class="btn">使用说明</button>
       <button id="btnCheckUpdate" class="btn">检查更新</button>
       <button id="btnFeedback" class="btn">问题 / 建议反馈</button>
+      <button id="btnLoginDouyin" class="btn">抖音登录（扫码，保存 Cookie）</button>
+      <button id="btnLoginBili" class="btn">B 站登录（扫码，保存 SESSDATA）</button>
       <button id="btnDeleteGuide" class="btn danger">删除当前攻略</button>
       <p class="hint" id="menuVersion"></p>
       <button id="menuClose" class="btn">关闭</button>
@@ -3444,6 +3446,8 @@ function bind() {
   $('#impCancel').addEventListener('click', () => $('#dlgImport').close());
   $('#btnHelp').addEventListener('click', () => { $('#dlgMenu').close(); openHelp(); });
   $('#btnCheckUpdate').addEventListener('click', () => { $('#dlgMenu').close(); checkUpdate(true); });
+  $('#btnLoginDouyin').addEventListener('click', () => { $('#dlgMenu').close(); platformLogin('douyin'); });
+  $('#btnLoginBili').addEventListener('click', () => { $('#dlgMenu').close(); platformLogin('bilibili'); });
   $('#btnFeedback').addEventListener('click', openFeedback);
   $('#fbSave').addEventListener('click', saveFeedback);
   $('#fbGithub').addEventListener('click', feedbackToGithub);
@@ -3698,6 +3702,31 @@ async function loadAppInfo() {
     if (c.version) GU_VERSION = c.version;
     if (c.repo) GU_REPO = c.repo;
   } catch (e) { /* ignore */ }
+}
+
+async function platformLogin(platform) {
+  const label = platform === 'douyin' ? '抖音' : 'B 站';
+  try {
+    const r = await apiPostJson('/api/login/start', { platform });
+    toast(r.message || ('已打开' + label + '登录窗口，请在里面完成登录'));
+    let n = 0;
+    const timer = setInterval(async () => {
+      n++;
+      if (n > 220) { clearInterval(timer); return; }
+      try {
+        const s = await apiJson('/api/login/status?platform=' + encodeURIComponent(platform));
+        if (s.state === 'ok') {
+          clearInterval(timer);
+          toast(s.message || (label + '登录成功，已保存登录态'));
+        } else if (s.state === 'error' || s.state === 'timeout' || s.state === 'stopped') {
+          clearInterval(timer);
+          if (s.message) toast(s.message);
+        }
+      } catch (e) { /* keep polling */ }
+    }, 1500);
+  } catch (e) {
+    toast('启动' + label + '登录失败：' + e.message);
+  }
 }
 
 /* ---------- 启动 ---------- */

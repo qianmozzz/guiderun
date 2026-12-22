@@ -124,6 +124,19 @@
 
 
 
+## 应用内登录（抖音 / B 站）
+
+菜单 `⋯` 里有两个登录入口：**抖音登录**、**B 站登录**。
+
+1. 点它 → 应用会开一个独立 Edge 窗口（临时 profile，不碰你平时用的 Edge 数据）打开登录页
+2. 扫码或输手机号登录
+3. 应用通过 CDP 读 Cookie：抖音看到 `sessionid` 就把整段 Cookie 写进 `config.ini` 的 `[douyin] cookie`；B 站看到 `SESSDATA` 就写进 `[bili] sessdata`；随后窗口自动关闭
+4. 状态在页面右下 toast 提示；5 分钟没完成会自动超时并关窗口
+5. 登录态存在 `config.ini`，重启还在；过期了再点一次登录即可（也可手动粘 Cookie）
+
+- 接口：`POST /api/login/start {platform:'douyin'|'bilibili'}`、`GET /api/login/status?platform=`、`POST /api/login/cancel`
+- 依赖 `websocket-client`（已打进便携运行时）；需要本机有 Edge
+
 ## macOS / Linux
 
 先装：
