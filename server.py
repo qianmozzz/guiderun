@@ -28,6 +28,7 @@ import urllib.parse
 import subprocess
 import shutil
 import tempfile
+import base64
 import io
 import uuid
 
@@ -43,7 +44,7 @@ except Exception:  # watch features report unavailable, the rest still works
 ROOT = os.path.dirname(os.path.abspath(__file__))
 HOST = os.environ.get('HOST', '127.0.0.1')
 PORT = int(os.environ.get('PORT', '8765'))
-APP_VERSION = '1.2.1'
+APP_VERSION = '1.2.2'
 
 UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
@@ -431,10 +432,16 @@ def api_login_check():
     out['douyin']['configured'] = bool(ck)
     if ck:
         try:
-            api_douyin_search('抖音', 0)
-            out['douyin']['loggedIn'] = True
+            r = api_douyin_search('抖音', 0)
+            if r.get('items'):
+                out['douyin']['loggedIn'] = True
+            else:
+                out['douyin']['message'] = '搜索返回空（可能被风控要验证）'
         except BiliError as e:
-            out['douyin']['message'] = e.message
+            if e.code in ('dy_2483', 'dy_verify'):
+                out['douyin']['message'] = '登录态在，但抖音要求人机验证（菜单「抖音验证」过一次）'
+            else:
+                out['douyin']['message'] = e.message
         except Exception:
             out['douyin']['message'] = '检查抖音登录态失败'
     data = {'ok': True, **out}
@@ -813,18 +820,67 @@ def map_video_detail(data):
 
 # ---------------------------------------------------------------- Bilibili calls
 
-GUIDE_TITLE_RE = re.compile(r'攻略|宝箱|神瞳|全收集|一条龙|收集|探索|任务|解谜|地图|路线|教学|速刷|教程|跑图|瞳|进度|成就')
+GUIDE_TITLE_RE = re.compile(
+    r'攻略|宝箱|神瞳|全收集|一条龙|收集|探索|任务|解谜|地图|路线|教学|速刷|速通|教程|跑图|瞳|进度|成就'
+    r'|指南|测评|评测|对比|配队|阵容|机制|解析|推荐|入坑|开荒|养成|强度|手法|演示|保姆|新手|全流程'
+    r'|通关|打法|思路|技巧|要点|汇总|大全|位置|坐标|获取|材料|刷取')
+
+GUIDE_NEG_RE = re.compile(
+    r'直播回放|回放|录播|杂谈|切片|整活|抽奖|广告|恰饭|代肝|接单|吐槽|乐子|水友|连麦|道歉|澄清|公告')
+
+# 游戏别名：标题/合集名里常只写简称，判定「是否属于这个游戏」时一并认
+GAME_ALIAS = {
+    '原神': ['原神', '提瓦特', '至冬', '纳塔', '蒙德', '璃月', '稻妻', '须弥', '枫丹'],
+    '星穹铁道': ['星穹铁道', '崩铁', '星铁', '翁星', '千星城'],
+    '绝区零': ['绝区零', 'ZZZ'],
+    '鸣潮': ['鸣潮'],
+    '幻塔': ['幻塔'],
+    '无限暖暖': ['无限暖暖', '暖暖'],
+    '燕云十六声': ['燕云十六声', '燕云'],
+    '逆水寒': ['逆水寒'],
+    '一梦江湖': ['一梦江湖'],
+    '明日之后': ['明日之后'],
+    '星球重启': ['星球重启'],
+    '幻兽帕鲁': ['幻兽帕鲁', 'Palworld'],
+    '我的世界': ['我的世界', 'Minecraft'],
+    '深海迷航': ['深海迷航', 'Subnautica'],
+    '无人深空': ['无人深空'],
+    '塞尔达': ['塞尔达', '王国之泪', '旷野之息'],
+    '蓝色星原': ['蓝色星原'],
+    '白银之城': ['白银之城'],
+}
 
 
 def _is_guide_title(text):
-    return bool(GUIDE_TITLE_RE.search(str(text or '')))
+    s = str(text or '')
+    if not s:
+        return False
+    if GUIDE_NEG_RE.search(s) and not re.search(r'全收集|一条龙|保姆|跟跑', s):
+        return False
+    return bool(GUIDE_TITLE_RE.search(s))
 
 
-def _filter_up_by_guide_count(items):
-    """只保留「攻略类视频 ≥ 5 条」的 UP：先按投稿总数 ≥5 粗筛，再拉其投稿（第 1 页，30 条）数攻略标题。"""
+def games_in_text(text):
+    """从标题/合集名里认出游戏（含别名）。"""
+    s = str(text or '').lower()
+    if not s:
+        return []
+    out = []
+    for game, aliases in GAME_ALIAS.items():
+        for a in aliases:
+            if a.lower() in s:
+                out.append(game)
+                break
+    return out
+
+
+def _filter_up_by_guide_count(items, max_check=12, want=8, deadline_s=50):
+    """只保留真·攻略号：投稿第一页里「攻略类标题≥5 且 游戏命中≥3」，
+    或「攻略≥5 且 命中≥1 且 攻略≥12」（给标题不写全游戏名的号留口）。
+    为控时：先按投稿数/粉丝排序，只核前 max_check 个，够 want 个就停。"""
     if not items:
         return items
-    out = []
+    cands = []
     for u in items:
         u['platform'] = 'bilibili'
         try:
@@ -834,17 +890,34 @@ def _filter_up_by_guide_count(items):
         if total < 5:
             u['guideCount'] = 0
             continue
+        cands.append((total, int(u.get('fans') or 0), u))
+    cands.sort(key=lambda x: (-x[0], -x[1]))
+    out = []
+    t0 = time.time()
+    for total, _fans, u in cands[:max_check]:
+        if len(out) >= want or (time.time() - t0) > deadline_s:
+            break
         n = 0
+        hit = 0
+        games = set()
         try:
             r = api_up(u.get('mid'), 1, 'pubdate', u.get('name') or '')
             for it in (r.get('items') or []):
-                if _is_guide_title(it.get('title')):
-                    n += 1
+                if not _is_guide_title(it.get('title')):
+                    continue
+                n += 1
+                g = games_in_text(it.get('title')) or games_in_text(it.get('collection'))
+                if g:
+                    hit += 1
+                    games.update(g)
         except Exception:
             n = 0
         u['guideCount'] = n
-        if n >= 5:
+        u['gameHit'] = hit
+        u['games'] = sorted(games)
+        if n >= 5 and (hit >= 3 or (hit >= 1 and n >= 12)):
             out.append(u)
+    out.sort(key=lambda x: (-(x.get('guideCount') or 0), -(x.get('gameHit') or 0)))
     return out
 
 
@@ -2058,6 +2131,267 @@ def api_douyin_user(sec_uid, cursor=0):
             'has_more': bool(j.get('has_more'))}
 
 
+_DY_BROWSER = {'proc': None, 'port': 0, 'profile': '', 'verified': False, 'state': 'idle', 'message': ''}
+
+
+def _dy_browser_profile(verify=False):
+    """verify=True 用持久化 profile（人工过验证后长期复用）；否则用一次性临时 profile。"""
+    if verify:
+        base = os.path.join(ROOT, 'data', 'dy-verify-profile')
+        os.makedirs(base, exist_ok=True)
+        return base
+    return tempfile.mkdtemp(prefix='guiderun-dy-')
+
+
+def _cdp_connect(port, timeout=8):
+    import websocket
+    r = requests.get('http://127.0.0.1:%d/json' % port, timeout=4)
+    for t in r.json():
+        if t.get('type') == 'page' and t.get('webSocketDebuggerUrl'):
+            ws = websocket.create_connection(t['webSocketDebuggerUrl'], timeout=timeout,
+                                             suppress_origin=True)
+            return ws
+    raise BiliError('cdp', '浏览器里没有可用页面')
+
+
+def _cdp_send(ws, mid, method, params=None):
+    ws.send(json.dumps({'id': mid, 'method': method, 'params': params or {}}))
+
+
+def _cdp_wait_result(ws, mid, tries=40):
+    for _ in range(tries):
+        try:
+            m = json.loads(ws.recv())
+        except Exception:
+            return None
+        if m.get('id') == mid:
+            return m.get('result') or {}
+    return None
+
+
+def _cdp_inject_cookies(ws, cookies):
+    n = 0
+    mid = 100
+    for c in cookies:
+        mid += 1
+        _cdp_send(ws, mid, 'Network.setCookie', {'name': c['name'], 'value': c['value'],
+                                                 'domain': '.douyin.com', 'path': '/', 'secure': True})
+        if _cdp_wait_result(ws, mid, 10):
+            n += 1
+    return n
+
+
+def _dy_cookie_list():
+    ck = (os.environ.get('DOUYIN_COOKIE') or '').strip() or _cfg_value('douyin', 'cookie')
+    out = []
+    for part in ck.split(';'):
+        part = part.strip()
+        if '=' not in part:
+            continue
+        k, v = part.split('=', 1)
+        if k.strip():
+            out.append({'name': k.strip(), 'value': v.strip()})
+    return out
+
+
+def _cdp_goto_capture(port, url, match_re, wait_ms=12000, inject=True):
+    """打开页面，等它自己发请求，把匹配 match_re 的响应 body 读回来。"""
+    ws = _cdp_connect(port)
+    try:
+        _cdp_send(ws, 1, 'Network.enable')
+        _cdp_wait_result(ws, 1)
+        _cdp_send(ws, 2, 'Page.enable')
+        _cdp_wait_result(ws, 2)
+        if inject:
+            _cdp_inject_cookies(ws, _dy_cookie_list())
+        _cdp_send(ws, 3, 'Page.navigate', {'url': url})
+        _cdp_wait_result(ws, 3)
+        found = []
+        deadline = time.time() + wait_ms / 1000.0
+        ws.settimeout(1.0)
+        while time.time() < deadline:
+            try:
+                msg = json.loads(ws.recv())
+            except Exception:
+                continue
+            if msg.get('method') == 'Network.responseReceived':
+                u = ((msg.get('params') or {}).get('response') or {}).get('url') or ''
+                if re.search(match_re, u):
+                    found.append((msg['params']['requestId'], u))
+                    if len(found) >= 3:
+                        break
+        bodies = []
+        mid = 500
+        for rid, u in found:
+            mid += 1
+            _cdp_send(ws, mid, 'Network.getResponseBody', {'requestId': rid})
+            res = _cdp_wait_result(ws, mid, 12)
+            if not res:
+                continue
+            txt = res.get('body') or ''
+            if res.get('base64Encoded'):
+                try:
+                    txt = base64.b64decode(txt).decode('utf-8', 'ignore')
+                except Exception:
+                    continue
+            try:
+                bodies.append(json.loads(txt))
+            except Exception:
+                continue
+        return bodies
+    finally:
+        try:
+            ws.close()
+        except Exception:
+            pass
+
+
+def _dy_browser_open(headless=True, profile=None, url='about:blank'):
+    edge = _edge_exe()
+    if not edge:
+        raise BiliError('no_edge', '找不到 Edge，无法用浏览器模式取抖音数据')
+    port = _free_port()
+    prof = profile or _dy_browser_profile(False)
+    args = [edge, '--remote-debugging-port=%d' % port, '--user-data-dir=' + prof,
+            '--no-first-run', '--no-default-browser-check', '--remote-allow-origins=*',
+            '--disable-blink-features=AutomationControlled', '--window-size=1280,900']
+    if headless:
+        args.append('--headless=new')
+    args.append(url)
+    proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # 等 CDP 端口起来
+    for _ in range(40):
+        time.sleep(0.5)
+        try:
+            requests.get('http://127.0.0.1:%d/json/version' % port, timeout=1)
+            return proc, port, prof
+        except Exception:
+            continue
+    try:
+        proc.terminate()
+    except Exception:
+        pass
+    raise BiliError('cdp', '浏览器启动超时')
+
+
+def _dy_browser_close(proc, prof, keep_profile=False):
+    try:
+        if proc and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=4)
+            except Exception:
+                proc.kill()
+    except Exception:
+        pass
+    if prof and not keep_profile:
+        shutil.rmtree(prof, ignore_errors=True)
+
+
+def _dy_norm_aweme(a):
+    desc = str(a.get('desc') or '').strip()
+    video = a.get('video') or {}
+    dur = 0
+    try:
+        dur = int(video.get('duration') or 0) // 1000
+    except (TypeError, ValueError):
+        dur = 0
+    cover = ''
+    cl = ((video.get('cover') or {}).get('url_list') or []) or \
+         ((video.get('origin_cover') or {}).get('url_list') or [])
+    if cl:
+        cover = str(cl[0])
+    stat = a.get('statistics') or {}
+    return {'source': 'douyin', 'aweme_id': str(a.get('aweme_id') or ''),
+            'title': (desc[:90] or '抖音视频'), 'desc': desc[:400],
+            'author': ((a.get('author') or {}).get('nickname') or ''),
+            'author_sec_uid': ((a.get('author') or {}).get('sec_uid') or ''),
+            'cover': cover, 'duration': dur,
+            'play': stat.get('play_count') or 0,
+            'pubdate': a.get('create_time') or 0,
+            'url': 'https://www.douyin.com/video/' + str(a.get('aweme_id') or '')}
+
+
+def api_douyin_user_browser(sec_uid, cursor=0):
+    """浏览器模式：真浏览器发签名请求，我们只读回流。"""
+    sec = str(sec_uid or '').strip()
+    if not sec:
+        raise BiliError('bad_request', '缺少 sec_uid')
+    key = ('dyuser', sec, int(cursor or 0))
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
+    url = 'https://www.douyin.com/user/' + sec
+    proc, port, prof = _dy_browser_open(True)
+    try:
+        bodies = _cdp_goto_capture(port, url, r'/aweme/post/', 15000)
+    finally:
+        _dy_browser_close(proc, prof)
+    if not bodies:
+        raise BiliError('dy_browser', '浏览器模式没抓到作品列表（可能撞验证码或页面结构变了）')
+    j = bodies[0]
+    items = [_dy_norm_aweme(a) for a in (j.get('aweme_list') or []) if isinstance(a, dict)]
+    out = {'sec_uid': sec, 'items': items, 'max_cursor': j.get('max_cursor') or 0,
+           'has_more': bool(j.get('has_more')), 'via': 'browser'}
+    cache_set(key, out, 600)
+    return out
+
+
+def api_douyin_search_browser(q, page=1):
+    """浏览器模式搜索（需要已人工过验证的持久 profile）。"""
+    q = str(q or '').strip()
+    if not q:
+        raise BiliError('bad_request', '缺少搜索词')
+    prof = _dy_browser_profile(True)
+    url = 'https://www.douyin.com/search/%s?type=video' % urllib.parse.quote(q)
+    proc, port, prof2 = _dy_browser_open(True, prof, 'https://www.douyin.com/')
+    try:
+        bodies = _cdp_goto_capture(port, url, r'general/search|search/item', 15000)
+    finally:
+        _dy_browser_close(proc, prof2, keep_profile=True)
+    for j in bodies:
+        items = []
+        for d in (j.get('data') or []):
+            aw = d.get('aweme_info') or d
+            if isinstance(aw, dict) and aw.get('aweme_id'):
+                items.append(_dy_norm_aweme(aw))
+        if items:
+            return {'items': items, 'cursor': j.get('cursor') or 0,
+                    'has_more': bool(j.get('has_more')), 'via': 'browser'}
+    raise BiliError('dy_verify', '抖音搜索仍被验证码拦住，请先点菜单里的「抖音验证」过一次验证')
+
+
+def api_douyin_verify_start(body):
+    """打开可见窗口，让用户人工过验证码；profile 持久保存，之后搜索复用。"""
+    prof = _dy_browser_profile(True)
+    with _LOGIN_LOCK:
+        if _DY_BROWSER.get('proc') and _DY_BROWSER['proc'].poll() is None:
+            return {'state': 'running', 'message': '验证窗口已打开，请在窗口里完成验证'}
+    proc, port, _p = _dy_browser_open(False, prof, 'https://www.douyin.com/search/%E5%8E%9F%E7%A5%9E?type=video')
+    _DY_BROWSER.update(proc=proc, port=port, profile=prof, state='running',
+                       message='已打开验证窗口：过掉验证码后，窗口留着别关，回应用里点「抖音搜索」即可')
+    return {'state': 'running', 'message': _DY_BROWSER['message']}
+
+
+def api_douyin_verify_status():
+    proc = _DY_BROWSER.get('proc')
+    alive = bool(proc and proc.poll() is None)
+    return {'state': _DY_BROWSER.get('state') or 'idle', 'alive': alive,
+            'message': _DY_BROWSER.get('message') or '',
+            'profile': 'data/dy-verify-profile' if os.path.isdir(_dy_browser_profile(True)) else ''}
+
+
+def api_douyin_verify_stop():
+    proc = _DY_BROWSER.get('proc')
+    try:
+        if proc and proc.poll() is None:
+            proc.terminate()
+    except Exception:
+        pass
+    _DY_BROWSER.update(proc=None, state='idle', message='')
+    return {'state': 'idle'}
+
+
 def serve_dy_proxy(handler, qs):
     vid = (qs.get('id') or [''])[0].strip()
     urls = []
@@ -2521,7 +2855,7 @@ class Handler(BaseHTTPRequestHandler):
                     body = {}
                 self.send_json({'ok': True, **api_watch_stop(body.get('session') or '')})
                 return
-            if path in ('/api/login/start', '/api/login/cancel'):
+            if path in ('/api/login/start', '/api/login/cancel', '/api/douyin/verify/start', '/api/douyin/verify/stop'):
                 try:
                     length = int(self.headers.get('Content-Length') or 0)
                 except ValueError:
@@ -2534,8 +2868,12 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     if path == '/api/login/start':
                         self.send_json({'ok': True, **api_login_start(body)})
-                    else:
+                    elif path == '/api/login/cancel':
                         self.send_json({'ok': True, **api_login_cancel(body)})
+                    elif path == '/api/douyin/verify/start':
+                        self.send_json({'ok': True, **api_douyin_verify_start(body)})
+                    else:
+                        self.send_json({'ok': True, **api_douyin_verify_stop()})
                 except BiliError as e:
                     self.send_json({'ok': False, 'code': str(e.code), 'message': e.message})
                 return
@@ -2592,9 +2930,28 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/douyin':
             return api_douyin_parse((qs.get('url') or [''])[0])
         if path == '/api/douyin/search':
-            return api_douyin_search((qs.get('q') or [''])[0], (qs.get('cursor') or ['0'])[0])
+            q = (qs.get('q') or [''])[0]
+            cur = (qs.get('cursor') or ['0'])[0]
+            try:
+                return api_douyin_search(q, cur)
+            except BiliError as e:
+                if e.code in ('dy_2483', 'dy_verify', 'dy_http'):
+                    return api_douyin_search_browser(q, cur)
+                raise
         if path == '/api/douyin/user':
-            return api_douyin_user((qs.get('sec_uid') or [''])[0], (qs.get('cursor') or ['0'])[0])
+            sec = (qs.get('sec_uid') or [''])[0]
+            cur = (qs.get('cursor') or ['0'])[0]
+            mode = (qs.get('mode') or ['auto'])[0]
+            if mode == 'browser':
+                return api_douyin_user_browser(sec, cur)
+            try:
+                return api_douyin_user(sec, cur)
+            except BiliError as e:
+                if e.code in ('dy_http', 'network', 'json'):
+                    return api_douyin_user_browser(sec, cur)
+                raise
+        if path == '/api/douyin/verify/status':
+            return api_douyin_verify_status()
         if path == '/api/login/status':
             return api_login_status((qs.get('platform') or [''])[0])
         if path == '/api/login/check':

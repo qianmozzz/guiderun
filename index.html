@@ -547,6 +547,7 @@ dialog.sheet.wide{width:min(780px, calc(100vw - 16px))}
       <button id="btnFeedback" class="btn">问题 / 建议反馈</button>
       <button id="btnLoginDouyin" class="btn">抖音登录（扫码，保存 Cookie）</button>
       <button id="btnLoginBili" class="btn">B 站登录（扫码，保存 SESSDATA）</button>
+      <button id="btnVerifyDouyin" class="btn">抖音验证（过滑块，之后能搜索）</button>
       <p class="hint" id="loginStatusText"></p>
       <button id="btnDeleteGuide" class="btn danger">删除当前攻略</button>
       <p class="hint" id="menuVersion"></p>
@@ -2648,11 +2649,7 @@ function makeUserCard(u) {
   }
   card.appendChild(mkEl('span', 'hub-go', '查看'));
   card.addEventListener('click', () => {
-    if (u.platform === 'douyin') {
-      window.open('https://www.douyin.com/user/' + encodeURIComponent(u.mid || ''), '_blank', 'noopener');
-    } else {
-      openUp(u);
-    }
+    openUp(u);
   });
   return card;
 }
@@ -2970,7 +2967,8 @@ function openUp(user) {
   renderHub();
   scrollHubTop();
   loadUpVideos(1);
-  loadUpSeasons(1);
+  if (user.platform !== 'douyin') loadUpSeasons(1);
+  else hub.seasons.loaded = true;
 }
 
 async function loadUpVideos(page) {
@@ -2980,6 +2978,27 @@ async function loadUpVideos(page) {
   st.loading = true;
   st.error = '';
   renderHub();
+  if (user.platform === 'douyin') {
+    try {
+      const d = await apiJson('/api/douyin/user?sec_uid=' + encodeURIComponent(user.mid) + '&mode=auto');
+      const items = (d.items || []).map((x) => ({ ...x, source: 'douyin', platform: 'douyin' }));
+      st.items = page === 1 ? items : st.items.concat(items);
+      st.page = 1;
+      st.totalPages = 0;
+      st.total = items.length;
+      st.fallback = d.via === 'browser';
+      st.message = d.via === 'browser'
+        ? '抖音作品通过本机浏览器抓取（' + items.length + ' 条，可点开观看）'
+        : '';
+      st.loaded = true;
+    } catch (e) {
+      st.error = e.message || '抖音作品加载失败';
+      st.loaded = true;
+    }
+    st.loading = false;
+    if (hub.view === 'up') renderHub();
+    return;
+  }
   try {
     const data = await apiJson('/api/up?mid=' + encodeURIComponent(user.mid) +
       '&page=' + page + '&uname=' + encodeURIComponent(user.name || ''));
@@ -3478,6 +3497,15 @@ function bind() {
   $('#btnCheckUpdate').addEventListener('click', () => { $('#dlgMenu').close(); checkUpdate(true); });
   $('#btnLoginDouyin').addEventListener('click', () => { $('#dlgMenu').close(); platformLogin('douyin'); });
   $('#btnLoginBili').addEventListener('click', () => { $('#dlgMenu').close(); platformLogin('bilibili'); });
+  $('#btnVerifyDouyin').addEventListener('click', async () => {
+    $('#dlgMenu').close();
+    try {
+      const r = await apiPostJson('/api/douyin/verify/start', {});
+      toast(r.message || '已打开抖音验证窗口，过完验证码后回来说一声');
+    } catch (e) {
+      toast('打开抖音验证窗口失败：' + e.message);
+    }
+  });
   $('#btnFeedback').addEventListener('click', openFeedback);
   $('#fbSave').addEventListener('click', saveFeedback);
   $('#fbGithub').addEventListener('click', feedbackToGithub);
@@ -3618,7 +3646,7 @@ function bind() {
 }
 
 /* ---------- 版本更新检查 & 问题反馈 ---------- */
-let GU_VERSION = '1.2.1';
+let GU_VERSION = '1.2.2';
 let GU_REPO = '';
 let GU_UPDATE_SHOWN = false;
 

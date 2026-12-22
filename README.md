@@ -122,6 +122,17 @@
 - **搜索 / UP 投稿**：`GET /api/douyin/search?q=<词>`、`GET /api/douyin/user?sec_uid=<用户>`，用内置纯 Python `a_bogus` 签名（`tools/dy_abogus/abogus.py`，来源 amxsa/douyin_abogus_python，依赖 `gmssl`，已打进便携运行时）。这两个接口抖音要求登录态：在 `config.ini` 的 `[douyin] cookie =` 填浏览器登录后 douyin.com 请求的整段 Cookie（含 sessionid、UIFID）；没填时页面会提示「需填 Cookie」。没 cookie 也能用视频链接解析（分享页免登录）。
 - 共用一个搜索框：在「搜攻略视频」里搜一次，结果下方会追加「抖音」分区（有 cookie 时）。
 
+## 抖音的两种取数方式
+
+| 方式 | 说明 |
+|---|---|
+| 纯接口（快） | 单视频链接解析、视频搜索、UP 作品。抖音现在对 `aweme/post` 要求**请求头签名**：把 cookie 里的 UIFID 当请求头发出后报错会从 `Uifid Not Found` 变成 `Signature Not Found`，纯 Python 的 `a_bogus` 补不上头签名 |
+| **浏览器模式（稳）** | 起一个独立 profile 的 Edge + CDP，注入 `config.ini [douyin] cookie`，打开 `douyin.com/user/<sec_uid>`，监听 `aweme/post` 的响应体读回 JSON。实测 21 条、`has_more=1`、`max_cursor` 可翻页，字段齐全（`aweme_id/desc/video/statistics/cover`）。`/api/douyin/user` 在接口 403 时会**自动降级**到浏览器模式 |
+
+- 抖音**站内搜索**会被拦到「验证码中间页」（cookie 全对也一样），所以菜单里加了 **「抖音验证（过滑块，之后能搜索）」**：它开一个**可见**窗口 + 持久 profile（`data/dy-verify-profile`），你过掉验证码后窗口留着，之后搜索走这个 profile 的浏览器模式。
+- 接口：`POST /api/douyin/verify/start`、`GET /api/douyin/verify/status`、`POST /api/douyin/verify/stop`；`GET /api/douyin/user?sec_uid=&mode=auto|browser`。
+- 抖音 UP 的入口：单视频链接 → 解析出 `author.sec_uid` → `/api/douyin/user` 拉他的作品库 → 点任意一条播放/建攻略。
+
 ## 空间接口被风控（412）时怎么还能看到大 UP 的投稿
 
 B 站 `space/wbi/arc/search` 会间歇性回 **HTTP 412**（实测一次批量核验 54 个 UP 里有 36 次被拦），名字响的大 UP 反而更容易撞上。现在 `api_up` 是三级链路，任一级成功就返回：
@@ -133,6 +144,14 @@ B 站 `space/wbi/arc/search` 会间歇性回 **HTTP 412**（实测一次批量�
 | 3 | 站内搜索按 UP 名 + mid 过滤 | 最后兜底，可能不全 |
 
 实测（2026-12-22）：`你的影月月`（mid 431073645）总投稿 2409、`叫我棉被`（mid 6014992）总投稿 3101，都能正常列出；`莴苣某人` 空间接口被风控时用合集聚合拿到 150 条（142 条攻略类）。新增接口：`GET /api/up/collections?mid=`、`GET /api/up/season?mid=&season_id=`、`GET /api/up/series?mid=&series_id=`。
+
+### 攻略号判定（v1.2.2）
+
+- 关键词表从 17 个扩到 47 个：`攻略|宝箱|神瞳|全收集|一条龙|收集|探索|任务|解谜|地图|路线|教学|速刷|速通|教程|跑图|瞳|进度|成就|指南|测评|评测|对比|配队|阵容|机制|解析|推荐|入坑|开荒|养成|强度|手法|演示|保姆|新手|全流程|通关|打法|思路|技巧|要点|汇总|大全|位置|坐标|获取|材料|刷取`
+- 负向词：`直播回放|回放|录播|杂谈|切片|整活|抽奖|广告|恰饭|代肝|接单|吐槽|乐子|水友|连麦|道歉|澄清|公告`（**不加**「剧情/解说/实况/混剪」——实测只会误伤《邀约事件全成就攻略（无剧透）》这类真攻略）
+- **游戏别名表**：星铁/翁星/千星城→星穹铁道、燕云→燕云十六声、暖暖→无限暖暖、提瓦特/至冬/纳塔/蒙德/璃月/稻妻/须弥/枫丹→原神、Minecraft→我的世界、Palworld→幻兽帕鲁、Subnautica→深海迷航、ZZZ→绝区零 等
+- 门槛：`攻略≥5 且（命中≥3 或（命中≥1 且攻略≥12））`；为控时只核前 12 个候选（按投稿数/粉丝排序）、凑够 8 个停、总预算 50 秒
+- 41 个 UP 对照组实测：通过数 33 → 40（卡特亚 攻略 2→17、周红线女侠 命中 2→14）
 
 
 
