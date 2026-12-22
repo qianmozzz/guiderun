@@ -198,6 +198,23 @@ namespace GuideRun
 
             Shown += OnShown;
             FormClosing += OnClosing;
+            Resize += OnResize;
+        }
+
+        // 最小化改为「收进托盘」：WebView2 的主窗口一旦真的最小化，置顶小窗（Document PiP）会停止渲染变黑屏
+        void OnResize(object sender, EventArgs e)
+        {
+            if (WindowState == FormWindowState.Minimized)
+            {
+                WindowState = FormWindowState.Normal;
+                Hide();
+                try
+                {
+                    _tray.ShowBalloonTip(2000, "跟跑助手",
+                        "已收进托盘，置顶小窗继续显示；双击托盘图标打开主窗口。", ToolTipIcon.Info);
+                }
+                catch { }
+            }
         }
 
         void BuildSplash()
@@ -322,13 +339,16 @@ namespace GuideRun
                 string userData = Path.Combine(Program.AppRoot, @"data\webview2");
                 Directory.CreateDirectory(userData);
 
-                CoreWebView2EnvironmentOptions options = null;
                 string dbg = Environment.GetEnvironmentVariable("GUIRUN_DEBUG");
                 bool debugOn = (dbg == "1");
+                // 主窗口最小化/收进托盘时不要让 WebView2 停止渲染（否则置顶小窗会黑屏）
+                string bargs = "--disable-backgrounding-occluded-windows --disable-renderer-backgrounding" +
+                               " --disable-background-timer-throttling --disable-features=CalculateNativeWinOcclusion";
                 if (debugOn)
                 {
-                    options = new CoreWebView2EnvironmentOptions("--remote-debugging-port=19556 --remote-allow-origins=*");
+                    bargs += " --remote-debugging-port=19556 --remote-allow-origins=*";
                 }
+                CoreWebView2EnvironmentOptions options = new CoreWebView2EnvironmentOptions(bargs);
                 var env = await CoreWebView2Environment.CreateAsync(null, userData, options);
                 await _web.EnsureCoreWebView2Async(env);
 
