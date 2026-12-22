@@ -168,6 +168,8 @@ B 站 `space/wbi/arc/search` 会间歇性回 **HTTP 412**（实测一次批量�
 - 接口：`POST /api/login/start {platform:'douyin'|'bilibili'}`、`GET /api/login/status?platform=`、`POST /api/login/cancel`
 - 依赖 `websocket-client`（已打进便携运行时）；需要本机有 Edge
 
+**刷新登录状态**：菜单里有「刷新登录状态」按钮，状态行本身也可点；会带 `?refresh=1` 绕过 60 秒缓存重新查（B 站查 `nav` 的 isLogin，抖音试一次搜索并识别 `verify_check`）。
+
 ## macOS / Linux
 
 先装：
