@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """GuideRun local server.
 
 Serves the static PWA and a small Bilibili bridge:
@@ -43,7 +43,7 @@ except Exception:  # watch features report unavailable, the rest still works
 ROOT = os.path.dirname(os.path.abspath(__file__))
 HOST = os.environ.get('HOST', '127.0.0.1')
 PORT = int(os.environ.get('PORT', '8765'))
-APP_VERSION = '1.1.0'
+APP_VERSION = '1.1.1'
 
 UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')

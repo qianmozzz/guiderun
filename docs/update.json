@@ -1,7 +1,7 @@
 {
-    "version":  "1.1.0",
-    "url":  "https://github.com/qianmozzz/guiderun/releases/latest",
-    "size":  84879193,
-    "sha256":  "de88312fe7b3373f0c764faacaf94b1a1b79a1263b4e82d624db4b352a2944ea",
-    "note":  "1.1.0 release"
+  "version": "1.1.1",
+  "url": "https://github.com/qianmozzz/guiderun/releases/latest",
+  "size": 84879428,
+  "sha256": "b3104d2abe45fc2fb9511d7df194fa68413a655e0199fcb57a81ab5328c45654",
+  "note": "1.1.1：修复主窗口最小化后置顶小窗黑屏（最小化改为收进托盘 + 关闭后台渲染节流）"
 }
