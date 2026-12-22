@@ -28,6 +28,12 @@
 - 视频条上的「自动连播」默认开启：当前分P播完 → 自动切到下一个分P（同一视频）或合集的下一集，并自动播放；已是最后一个则提示。
 - 关掉勾选就只停在当前分P。实测 BV1cE4m197fY：P1 播完自动切到 P2、视频源换成新 cid。
 
+## 自动检查更新 & 问题反馈
+
+- **检查更新**：页面启动约 2.5 秒后自动查一次（发现新版在顶部显示横幅「发现新版本 vX」+「去更新」）；菜单里也有「检查更新」可手动查。查不到/超时静默，同一次页面加载只提示一次。
+- **更新源**：`config.ini` 的 `[update] url = ...`（或环境变量 `GUIRUN_UPDATE_URL`），支持纯 JSON，也支持 `window.__GUIRUN_UPDATE({...})` 这种 JS 包裹；格式见 `docs/update.example.json`（version / url / size / sha256 / note）。服务端接口 `GET /api/update/check`，版本号来自 `server.py` 的 `APP_VERSION`。
+- **问题 / 建议反馈**：菜单「问题 / 建议反馈」→ 写内容 →「保存并复制」会 POST `/api/feedback` 追加写入 `logs/feedback.jsonl` 并把整段（含诊断信息：版本、系统、浏览器、攻略数、当前攻略、三个开关状态）复制到剪贴板；「去 GitHub 提 issue」会按 `config.ini` 的 `[feedback] repo = https://github.com/<账号>/guiderun` 打开 `/issues/new` 并预填标题正文。诊断信息只在本机生成，不自动上传。
+
 ## Windows 快速开始
 
 先装三样：

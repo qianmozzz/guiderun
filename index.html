@@ -512,6 +512,22 @@ dialog.sheet.wide{width:min(780px, calc(100vw - 16px))}
   </div>
 </dialog>
 
+<dialog id="dlgFeedback" class="sheet">
+  <div class="sheet-body">
+    <h2>问题 / 建议反馈</h2>
+    <p>写下遇到的问题或建议，会自动附上版本、系统、当前攻略等诊断信息（只在本机生成，不会自动上传）。</p>
+    <textarea id="fbText" placeholder="比如：自动续播在……时候没反应；或者：希望能……"></textarea>
+    <div class="hint" id="fbDiag"></div>
+    <p class="err" id="fbErr"></p>
+    <div class="sheet-actions">
+      <button id="fbSave" class="btn primary">保存并复制</button>
+      <button id="fbGithub" class="btn">去 GitHub 提 issue</button>
+      <span class="grow"></span>
+      <button id="fbClose" class="btn">关闭</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="dlgMenu" class="sheet">
   <div class="sheet-body">
     <h2>攻略菜单</h2>
@@ -527,7 +543,10 @@ dialog.sheet.wide{width:min(780px, calc(100vw - 16px))}
       <button id="btnExport" class="btn">导出攻略 JSON</button>
       <button id="btnImport" class="btn">导入攻略 JSON</button>
       <button id="btnHelp" class="btn">使用说明</button>
+      <button id="btnCheckUpdate" class="btn">检查更新</button>
+      <button id="btnFeedback" class="btn">问题 / 建议反馈</button>
       <button id="btnDeleteGuide" class="btn danger">删除当前攻略</button>
+      <p class="hint" id="menuVersion"></p>
       <button id="menuClose" class="btn">关闭</button>
     </div>
   </div>
@@ -1756,6 +1775,8 @@ function toggleCompact() { setCompact(!S.ui.compact); }
 
 function openMenu() {
   setWakeLabel();
+  const mv = $('#menuVersion');
+  if (mv) mv.textContent = '当前版本 v' + GU_VERSION;
   const d = $('#dlgMenu');
   if (!d.open) d.showModal();
 }
@@ -3270,6 +3291,11 @@ function bind() {
   $('#impOk').addEventListener('click', applyImport);
   $('#impCancel').addEventListener('click', () => $('#dlgImport').close());
   $('#btnHelp').addEventListener('click', () => { $('#dlgMenu').close(); openHelp(); });
+  $('#btnCheckUpdate').addEventListener('click', () => { $('#dlgMenu').close(); checkUpdate(true); });
+  $('#btnFeedback').addEventListener('click', openFeedback);
+  $('#fbSave').addEventListener('click', saveFeedback);
+  $('#fbGithub').addEventListener('click', feedbackToGithub);
+  $('#fbClose').addEventListener('click', () => $('#dlgFeedback').close());
   $('#helpClose').addEventListener('click', () => $('#dlgHelp').close());
   $('#menuClose').addEventListener('click', () => $('#dlgMenu').close());
 
@@ -3388,6 +3414,130 @@ function bind() {
   });
 }
 
+/* ---------- 版本更新检查 & 问题反馈 ---------- */
+let GU_VERSION = '1.1.0';
+let GU_REPO = '';
+let GU_UPDATE_SHOWN = false;
+
+function guDiag() {
+  const g = activeGuide();
+  return {
+    version: GU_VERSION,
+    ua: String(navigator.userAgent || '').slice(0, 300),
+    platform: String(navigator.platform || ''),
+    lang: String(navigator.language || ''),
+    url: String(location.href || ''),
+    guides: S.guides.length,
+    guide: g ? { name: String(g.name || ''), bvid: String(g.bvid || ''), page: Number(g.page) || 1, steps: (g.steps || []).length } : null,
+    ui: { autoPause: !!S.ui.autoPause, watch: !!S.ui.watch, autoNext: !!S.ui.autoNext }
+  };
+}
+
+function guFeedbackText() {
+  const text = String(($('#fbText') || {}).value || '').trim();
+  const d = guDiag();
+  const g = d.guide;
+  const lines = [];
+  if (text) { lines.push(text); lines.push(''); }
+  lines.push('--- 诊断信息 ---');
+  lines.push('版本：v' + d.version);
+  lines.push('系统：' + d.platform + ' · ' + d.lang);
+  lines.push('浏览器：' + d.ua);
+  lines.push('攻略数：' + d.guides + (g ? '；当前：' + g.name + '（' + g.bvid + ' P' + g.page + '，' + g.steps + ' 步）' : ''));
+  lines.push('开关：跟随暂停=' + (d.ui.autoPause ? '开' : '关') + ' 自动续播=' + (d.ui.watch ? '开' : '关') + ' 自动连播=' + (d.ui.autoNext ? '开' : '关'));
+  return lines.join('\n');
+}
+
+function openFeedback() {
+  const d = $('#dlgMenu');
+  if (d.open) d.close();
+  const dlg = $('#dlgFeedback');
+  const err = $('#fbErr'); if (err) err.textContent = '';
+  const diag = $('#fbDiag');
+  if (diag) diag.textContent = '当前版本 v' + GU_VERSION + (GU_REPO ? '' : '（反馈仓库还没配置）');
+  if (!dlg.open) dlg.showModal();
+}
+
+async function saveFeedback() {
+  const text = String(($('#fbText') || {}).value || '').trim();
+  const err = $('#fbErr');
+  if (!text) { if (err) err.textContent = '先写点内容再保存'; return; }
+  if (err) err.textContent = '';
+  const full = guFeedbackText();
+  try {
+    await apiPostJson('/api/feedback', { text: full, diagnostics: guDiag() });
+    await copyText(full);
+    toast('已保存到 logs/feedback.jsonl 并复制，可直接粘贴发给开发者');
+    $('#dlgFeedback').close();
+  } catch (e) {
+    if (err) err.textContent = '保存失败：' + e.message;
+  }
+}
+
+function feedbackToGithub() {
+  const text = String(($('#fbText') || {}).value || '').trim();
+  if (!text) { toast('先写点内容再提交'); return; }
+  if (!GU_REPO) { copyText(guFeedbackText()); toast('还没配置反馈仓库（config.ini [feedback] repo），内容已复制，可直接发给开发者'); return; }
+  const title = '反馈：' + text.replace(/\s+/g, ' ').slice(0, 40);
+  const body = guFeedbackText();
+  const url = GU_REPO.replace(/\/+$/, '') + '/issues/new?title=' + encodeURIComponent(title) + '&body=' + encodeURIComponent(body);
+  window.open(url, '_blank', 'noopener');
+}
+
+function showUpdateBar(info) {
+  if (GU_UPDATE_SHOWN || document.getElementById('guUpdateBar')) return;
+  GU_UPDATE_SHOWN = true;
+  const bar = document.createElement('div');
+  bar.id = 'guUpdateBar';
+  bar.setAttribute('style', 'position:fixed;left:10px;right:10px;top:10px;z-index:2147483647;background:#101b24;border:1px solid #2a7f63;border-radius:12px;padding:11px 12px;display:flex;align-items:center;gap:10px;box-shadow:0 8px 24px rgba(0,0,0,.45);font:13px/1.5 system-ui,-apple-system,"PingFang SC",sans-serif;color:#e6eef5;');
+  const box = document.createElement('div');
+  box.style.cssText = 'flex:1;min-width:0';
+  const b = document.createElement('b');
+  b.style.cssText = 'color:#35e0a1';
+  b.textContent = '发现新版本 v' + info.latest;
+  const note = document.createElement('div');
+  note.style.cssText = 'color:#9fb0c0;font-size:11px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+  note.textContent = info.note || '建议升级以获得最新修复';
+  box.appendChild(b); box.appendChild(note);
+  bar.appendChild(box);
+  if (info.url) {
+    const go = document.createElement('button');
+    go.textContent = '去更新';
+    go.style.cssText = 'flex:0 0 auto;background:#35e0a1;color:#04120c;border:0;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12px;cursor:pointer';
+    go.onclick = function () { window.open(info.url, '_blank', 'noopener'); };
+    bar.appendChild(go);
+  }
+  const x = document.createElement('button');
+  x.textContent = '×';
+  x.style.cssText = 'flex:0 0 auto;background:transparent;border:0;color:#66798a;font-size:18px;padding:0 2px;cursor:pointer';
+  x.onclick = function () { bar.remove(); };
+  bar.appendChild(x);
+  document.body.appendChild(bar);
+}
+
+async function checkUpdate(manual) {
+  try {
+    const d = await apiJson('/api/update/check');
+    if (d.current) GU_VERSION = d.current;
+    if (d.hasUpdate) { showUpdateBar(d); if (manual) toast('发现新版本 v' + d.latest); }
+    else if (manual) {
+      if (d.error) toast('检查更新失败：' + d.error);
+      else if (!d.configured) toast('还没有配置更新源（config.ini [update] url）');
+      else toast('已是最新版本 v' + d.current);
+    }
+  } catch (e) {
+    if (manual) toast('检查更新失败：' + e.message);
+  }
+}
+
+async function loadAppInfo() {
+  try {
+    const c = await apiJson('/api/config');
+    if (c.version) GU_VERSION = c.version;
+    if (c.repo) GU_REPO = c.repo;
+  } catch (e) { /* ignore */ }
+}
+
 /* ---------- 启动 ---------- */
 function init() {
   document.body.classList.toggle('compact', !!S.ui.compact);
@@ -3412,6 +3562,7 @@ function init() {
   bind();
   renderAll();
   if (S.ui.wake) acquireWake();
+  loadAppInfo().then(() => { setTimeout(() => checkUpdate(false), 2500); });
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('./sw.js').catch(() => {});

@@ -43,6 +43,7 @@ except Exception:  # watch features report unavailable, the rest still works
 ROOT = os.path.dirname(os.path.abspath(__file__))
 HOST = os.environ.get('HOST', '127.0.0.1')
 PORT = int(os.environ.get('PORT', '8765'))
+APP_VERSION = '1.1.0'
 
 UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
@@ -186,6 +187,91 @@ def ensure_identity():
 
 
 _cookie_cache = {'ts': 0.0, 'sessdata': ''}
+
+
+def _cfg_value(section, key):
+    try:
+        import configparser
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg.read(os.path.join(ROOT, 'config.ini'), encoding='utf-8-sig')
+        return (cfg.get(section, key, fallback='', raw=True) or '').strip().strip('"')
+    except Exception:
+        return ''
+
+
+def _ver_tuple(v):
+    return tuple(int(x) for x in re.findall(r'\d+', str(v or '0'))[:4])
+
+
+def _ver_gt(a, b):
+    x, y = _ver_tuple(a), _ver_tuple(b)
+    n = max(len(x), len(y))
+    x = x + (0,) * (n - len(x))
+    y = y + (0,) * (n - len(y))
+    return x > y
+
+
+def api_update_check():
+    """检查更新：从 config.ini [update] url（或环境变量 GUIRUN_UPDATE_URL）拉 update.json。
+    支持纯 JSON，也支持时讯雷达那种 window.__GUIRUN_UPDATE({...}) 的 JS 包裹。"""
+    url = (os.environ.get('GUIRUN_UPDATE_URL') or '').strip().strip('"') or _cfg_value('update', 'url')
+    base = {'configured': bool(url), 'current': APP_VERSION, 'hasUpdate': False,
+            'latest': '', 'url': '', 'size': 0, 'sha256': '', 'note': ''}
+    if not url:
+        base['message'] = '还没有配置更新源：config.ini 的 [update] url'
+        return base
+    try:
+        r = requests.get(url, timeout=6, headers=BASE_HEADERS,
+                         params={'_': int(time.time())})
+    except requests.RequestException:
+        base['error'] = '连接更新源失败'
+        return base
+    if r.status_code != 200:
+        base['error'] = '更新源返回 HTTP %d' % r.status_code
+        return base
+    text = r.content.decode('utf-8', 'ignore') or ''
+    info = None
+    try:
+        info = json.loads(text)
+    except Exception:
+        m = re.search(r'\{[\s\S]*\}', text)
+        if m:
+            try:
+                info = json.loads(m.group(0))
+            except Exception:
+                info = None
+    if not isinstance(info, dict) or not info.get('version'):
+        base['error'] = '更新源内容格式不对'
+        return base
+    latest = str(info.get('version') or '').strip()[:40]
+    base.update({
+        'latest': latest,
+        'hasUpdate': _ver_gt(latest, APP_VERSION),
+        'url': str(info.get('url') or '')[:500],
+        'size': info.get('size') or 0,
+        'sha256': str(info.get('sha256') or '')[:128],
+        'note': str(info.get('note') or '')[:300],
+    })
+    return base
+
+
+def api_feedback(body):
+    body = body if isinstance(body, dict) else {}
+    text = str(body.get('text') or '').strip()[:6000]
+    if not text:
+        raise BiliError('bad_request', '反馈内容为空')
+    diag = body.get('diagnostics')
+    rec = {'time': int(time.time()),
+           'text': text,
+           'diagnostics': diag if isinstance(diag, dict) else {}}
+    out_dir = os.path.join(ROOT, 'logs')
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+        with open(os.path.join(out_dir, 'feedback.jsonl'), 'a', encoding='utf-8') as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + '\n')
+    except Exception as e:
+        raise BiliError('io', '写入反馈失败：' + str(e)[:80])
+    return {'saved': True, 'file': 'logs/feedback.jsonl'}
 
 
 def _bili_sessdata():
@@ -1555,6 +1641,21 @@ class Handler(BaseHTTPRequestHandler):
                     body = {}
                 self.send_json({'ok': True, **api_watch_stop(body.get('session') or '')})
                 return
+            if path == '/api/feedback':
+                try:
+                    length = int(self.headers.get('Content-Length') or 0)
+                except ValueError:
+                    length = 0
+                if length > 200000:
+                    self.send_json({'ok': False, 'code': 'bad_request', 'message': '请求过大'})
+                    return
+                raw = self.rfile.read(length) if length > 0 else b'{}'
+                try:
+                    body = json.loads(raw.decode('utf-8'))
+                except Exception:
+                    body = {}
+                self.send_json({'ok': True, **api_feedback(body)})
+                return
             self.send_error(404, 'not found')
         except BrokenPipeError:
             pass
@@ -1584,7 +1685,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def route_api(self, path, qs):
         if path == '/api/health':
-            return {'service': 'guiderun', 'time': int(time.time())}
+            return {'service': 'guiderun', 'version': APP_VERSION, 'time': int(time.time())}
+        if path == '/api/config':
+            return {'version': APP_VERSION, 'repo': _cfg_value('feedback', 'repo'),
+                    'update_configured': bool(os.environ.get('GUIRUN_UPDATE_URL') or _cfg_value('update', 'url'))}
+        if path == '/api/update/check':
+            return api_update_check()
         if path == '/api/search':
             kind = (qs.get('type') or ['user'])[0]
             query = (qs.get('q') or [''])[0]
