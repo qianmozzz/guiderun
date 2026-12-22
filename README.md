@@ -131,6 +131,28 @@ chmod +x start.sh
 - Linux 建议 X11；Wayland 下屏幕采集可能失败，可切换到 X11 会话。
 - 小窗同样需要桌面版 Chrome/Edge 116+，游戏用窗口化/无边框。
 
+## 手机（Termux）运行与开发
+
+Android 手机（aarch64）上能用 Termux 直接跑这个项目（Python 服务 + 网页本体，不含 Windows 外壳）：
+
+1. 装 Termux（F-Droid 版），在里面执行：
+
+```bash
+bash tools/termux-setup.sh
+# 换端口： bash tools/termux-setup.sh --port 8766
+```
+
+脚本会 `pkg install python git tesseract`、`pip install requests Pillow`，然后启动 `server_pc.py --no-browser`。
+
+2. 手机浏览器打开 `http://127.0.0.1:8765/` 即可：B 站发现/搜索、合集/分P、自动宝箱节点、内部播放、跟随暂停、自动连播、本地记忆都可用。
+
+3. 手机端的限制：
+   - **自动续播（识屏 OCR）不可用**：Termux 拿不到手机屏幕（没有 mss / Pillow ImageGrab 的采集权限），节点暂停后点「已收集，继续」手动继续。
+   - **置顶小窗不可用**：手机浏览器没有 Document PiP，小窗按钮会自动隐藏。
+   - **不能编译 `跟跑助手.exe`**：外壳是 Windows 的 WinForms/WebView2，只能在 Windows 上 `shell\\build.ps1`。
+4. 在手机上改代码：`git clone` 仓库 → 用 Termux 里的 vim/nano（或 GitHub 网页）改 → `git add/commit/push`（首次 push 要在手机上登 GitHub）。手机改 `server.py`/`index.html`，电脑 `git pull` 后再编译 exe、发版。
+5. 字幕源（可选）：自己建 `config.ini` 填 `[bili] sessdata`（该文件已被 .gitignore 排除，别提交）。
+
 ## 常见问题
 
 - **自动续播不可用**：看设置里的原因。通常是没装 Tesseract、没有屏幕采集权限，或当前没有图形桌面。
