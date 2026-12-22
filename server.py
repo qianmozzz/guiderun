@@ -44,7 +44,7 @@ except Exception:  # watch features report unavailable, the rest still works
 ROOT = os.path.dirname(os.path.abspath(__file__))
 HOST = os.environ.get('HOST', '127.0.0.1')
 PORT = int(os.environ.get('PORT', '8765'))
-APP_VERSION = '1.2.3'
+APP_VERSION = '1.2.4'
 
 UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
@@ -2344,17 +2344,28 @@ def api_douyin_user_browser(sec_uid, cursor=0):
 
 
 def api_douyin_search_browser(q, page=1):
-    """浏览器模式搜索（需要已人工过验证的持久 profile）。"""
+    """浏览器模式搜索。若「抖音验证」窗口还开着，复用它（同 profile 不能开第二个实例）。"""
     q = str(q or '').strip()
     if not q:
         raise BiliError('bad_request', '缺少搜索词')
     prof = _dy_browser_profile(True)
     url = 'https://www.douyin.com/search/%s?type=video' % urllib.parse.quote(q)
-    proc, port, prof2 = _dy_browser_open(True, prof, 'https://www.douyin.com/')
-    try:
-        bodies = _cdp_goto_capture(port, url, r'general/search|search/item', 15000)
-    finally:
-        _dy_browser_close(proc, prof2, keep_profile=True)
+    live_port = 0
+    proc = _DY_BROWSER.get('proc')
+    if proc and proc.poll() is None and _DY_BROWSER.get('port'):
+        try:
+            requests.get('http://127.0.0.1:%d/json/version' % _DY_BROWSER['port'], timeout=2)
+            live_port = _DY_BROWSER['port']
+        except Exception:
+            live_port = 0
+    if live_port:
+        bodies = _cdp_goto_capture(live_port, url, r'general/search|search/item', 15000, inject=False)
+    else:
+        proc2, port, prof2 = _dy_browser_open(True, prof, 'https://www.douyin.com/')
+        try:
+            bodies = _cdp_goto_capture(port, url, r'general/search|search/item', 15000)
+        finally:
+            _dy_browser_close(proc2, prof2, keep_profile=True)
     for j in bodies:
         items = []
         for d in (j.get('data') or []):
@@ -2938,12 +2949,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/douyin/search':
             q = (qs.get('q') or [''])[0]
             cur = (qs.get('cursor') or ['0'])[0]
+            first = None
             try:
-                return api_douyin_search(q, cur)
+                first = api_douyin_search(q, cur)
             except BiliError as e:
-                if e.code in ('dy_2483', 'dy_verify', 'dy_http'):
-                    return api_douyin_search_browser(q, cur)
-                raise
+                if e.code not in ('dy_2483', 'dy_verify', 'dy_http'):
+                    raise
+            if first and first.get('items'):
+                return first
+            # 空结果 = 多半撞 verify_check，改走浏览器模式（复用「抖音验证」窗口）
+            return api_douyin_search_browser(q, cur)
         if path == '/api/douyin/user':
             sec = (qs.get('sec_uid') or [''])[0]
             cur = (qs.get('cursor') or ['0'])[0]
