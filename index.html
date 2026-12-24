@@ -811,12 +811,17 @@ let watchSession = '';
 let watchPoll = 0;
 let watchStepId = '';
 let watchGuideId = '';
+let hubGuideSeq = 0;
+function emptyHubSearch() {
+  return { loading: false, items: [], page: 0, totalPages: 0, total: 0, error: '',
+           guidePending: false, guideMessage: '', guideChecked: 0, guideTotal: 0 };
+}
 const hub = {
   view: 'search',
   tab: 'user',
   platform: 'all',
   query: '',
-  search: { loading: false, items: [], page: 0, totalPages: 0, total: 0, error: '' },
+  search: emptyHubSearch(),
   user: null,
   upTab: 'videos',
   videos: { loading: false, items: [], page: 0, totalPages: 0, total: 0, loaded: false, fallback: false, message: '', error: '' },
@@ -2847,9 +2852,17 @@ function renderHub() {
   }
 
   if (searchView) {
-    hubNote('');
+    const st = hub.search;
+    hubNote(st.guideMessage || '');
     renderHubQuick();
-    hubStatus(hub.search.loading ? '搜索中…' : (hub.search.error || ''), !hub.search.loading && !!hub.search.error);
+    let statusText = '';
+    let statusErr = false;
+    if (st.loading) statusText = '搜索中…';
+    else if (st.error) { statusText = st.error; statusErr = true; }
+    else if (st.guidePending) {
+      statusText = '正在筛攻略号（' + (st.guideChecked || 0) + '/' + (st.guideTotal || 0) + '）…先显示全部结果';
+    }
+    hubStatus(statusText, statusErr);
   } else if (upView) {
     hubNote(hub.upTab === 'videos' && hub.videos.fallback ? hub.videos.message : '');
     const busy = hub.upTab === 'videos' ? hub.videos.loading : hub.seasons.loading;
@@ -2872,10 +2885,15 @@ async function doHubSearch(page) {
   st.loading = true;
   st.error = '';
   if (page === 1) {
+    hubGuideSeq++;
     st.items = [];
     st.douyin = [];
     st.douyinUsers = [];
     st.douyinError = '';
+    st.guidePending = false;
+    st.guideMessage = '';
+    st.guideChecked = 0;
+    st.guideTotal = 0;
     st.page = 0;
     st.totalPages = 0;
     st.total = 0;
@@ -2900,15 +2918,13 @@ async function doHubSearch(page) {
       st.page = data.page || page;
       st.totalPages = data.totalPages || 0;
       st.total = data.total || 0;
+      st.guidePending = !!data.guidePending;
+      st.guideMessage = data.guideMessage || '';
+      st.guideChecked = data.guideChecked || 0;
+      st.guideTotal = data.guideTotal || 0;
       if (plat === 'all' && page === 1) {
-        try {
-          const dd = await apiJson('/api/search?type=' + encodeURIComponent(hub.tab) +
-            '&q=' + encodeURIComponent(q) + '&page=1&platform=douyin');
-          if (hub.tab === 'user') st.douyinUsers = dd.items || [];
-          else st.douyin = dd.items || [];
-        } catch (e2) {
-          st.douyinError = e2.message || '抖音搜索不可用';
-        }
+        // 抖音结果单独拉，别让 B 站结果等它
+        fetchDouyinExtra(q, hub.tab, plat);
       }
     }
   } catch (e) {
@@ -2916,6 +2932,61 @@ async function doHubSearch(page) {
   }
   st.loading = false;
   if (hub.view === 'search') renderHub();
+  if (page === 1 && hub.tab === 'user' && plat !== 'douyin' && st.guidePending) {
+    pollGuideSearch(q, hub.tab);
+  }
+}
+
+async function fetchDouyinExtra(q, tab, plat) {
+  try {
+    const dd = await apiJson('/api/search?type=' + encodeURIComponent(tab) +
+      '&q=' + encodeURIComponent(q) + '&page=1&platform=douyin');
+    if (hub.query !== q || hub.tab !== tab || hub.platform !== plat || hub.view !== 'search') return;
+    if (tab === 'user') hub.search.douyinUsers = dd.items || [];
+    else hub.search.douyin = dd.items || [];
+    hub.search.douyinError = '';
+  } catch (e2) {
+    if (hub.query !== q || hub.tab !== tab || hub.platform !== plat || hub.view !== 'search') return;
+    hub.search.douyinError = e2.message || '抖音搜索不可用';
+  }
+  if (hub.view === 'search') renderHub();
+}
+
+async function pollGuideSearch(q, tab) {
+  const seq = hubGuideSeq;
+  for (let i = 0; i < 24; i++) {
+    await new Promise((r) => setTimeout(r, 1200));
+    if (seq !== hubGuideSeq) return;
+    if (hub.query !== q || hub.tab !== tab || hub.view !== 'search') return;
+    if (hub.search.page > 1) return;
+    let data;
+    try {
+      data = await apiJson('/api/search?type=user&q=' + encodeURIComponent(q) +
+        '&page=1&platform=bilibili');
+    } catch (e) { return; }
+    if (seq !== hubGuideSeq) return;
+    if (hub.query !== q || hub.tab !== tab || hub.view !== 'search') return;
+    if (hub.search.page > 1) return;
+    const st = hub.search;
+    st.guidePending = !!data.guidePending;
+    st.guideMessage = data.guideMessage || '';
+    st.guideChecked = data.guideChecked || 0;
+    st.guideTotal = data.guideTotal || 0;
+    if (!data.guidePending) {
+      st.items = data.items || [];
+      st.total = data.total || st.total;
+      st.totalPages = data.totalPages || st.totalPages;
+    } else {
+      const byMid = {};
+      (data.items || []).forEach((x) => { byMid[String(x.mid)] = x; });
+      st.items = st.items.map((x) => {
+        const u = byMid[String(x.mid)];
+        return u ? { ...x, guideCount: u.guideCount, gameHit: u.gameHit, games: u.games } : x;
+      });
+    }
+    if (hub.view === 'search') renderHub();
+    if (!data.guidePending) return;
+  }
 }
 
 async function douyinOpen(text) {
@@ -3561,7 +3632,7 @@ function bind() {
       if (hub.tab === tab) return;
       hub.tab = tab;
       hub.query = ($('#hubQuery').value || '').trim();
-      hub.search = { loading: false, items: [], page: 0, totalPages: 0, total: 0, error: '' };
+      hub.search = emptyHubSearch();
       if (hub.query && tab !== 'douyin') doHubSearch(1);
       else renderHub();
     });
@@ -3582,17 +3653,17 @@ function bind() {
       if (/^https?:\/\/(v\.)?douyin\.com\//.test(qy) || /^\d{15,25}$/.test(qy) || /douyin\.com/.test(qy)) {
         if (/douyin\.com\/(video|shipin|note)\//.test(qy) || /v\.douyin\.com/.test(qy) || /^\d{15,25}$/.test(qy)) { douyinOpen(qy); return; }
       }
-      hub.search = { loading: false, items: [], page: 0, totalPages: 0, total: 0, error: '' };
+      hub.search = emptyHubSearch();
       douyinSearch(qy, 0);
       return;
     }
-    hub.search = { loading: false, items: [], page: 0, totalPages: 0, total: 0, error: '' };
+    hub.search = emptyHubSearch();
     doHubSearch(1);
   });
   $('#hubPlatform').addEventListener('change', (e) => {
     hub.platform = e.target.value || 'all';
     if (hub.query && hub.tab !== 'douyin') {
-      hub.search = { loading: false, items: [], page: 0, totalPages: 0, total: 0, error: '' };
+      hub.search = emptyHubSearch();
       doHubSearch(1);
     }
   });

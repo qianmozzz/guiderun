@@ -31,6 +31,7 @@ import tempfile
 import base64
 import io
 import uuid
+import glob
 
 import requests
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -248,11 +249,32 @@ _LOGIN_LOCK = threading.Lock()
 
 
 def _edge_exe():
+    env = (os.environ.get('GUIRUN_BROWSER') or '').strip().strip('"')
+    if env and os.path.isfile(env):
+        return env
+    cfg = _cfg_value('browser', 'exe')
+    if cfg and os.path.isfile(cfg):
+        return cfg
     for p in (r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
-              r'C:\Program Files\Microsoft\Edge\Application\msedge.exe'):
+              r'C:\Program Files\Microsoft\Edge\Application\msedge.exe',
+              '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'):
         if os.path.isfile(p):
             return p
-    return shutil.which('msedge') or shutil.which('microsoft-edge') or ''
+    for name in ('msedge', 'microsoft-edge', 'chromium', 'chromium-browser',
+                 'google-chrome', 'google-chrome-stable', 'chrome'):
+        w = shutil.which(name)
+        if w:
+            return w
+    # 手机/无 Edge 的 Linux：找系统 Chromium 或 Playwright 自带的 Chromium
+    for pat in ('/usr/bin/chromium*', '/snap/bin/chromium',
+                '/opt/google/chrome/chrome',
+                '/data/data/com.termux/files/usr/bin/chromium',
+                os.path.expanduser('~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome')):
+        hits = sorted(glob.glob(pat))
+        for h in hits:
+            if os.path.isfile(h):
+                return h
+    return ''
 
 
 def _free_port():
@@ -391,6 +413,8 @@ def api_login_start(body):
     args = [edge, '--remote-debugging-port=%d' % port, '--user-data-dir=' + prof,
             '--no-first-run', '--no-default-browser-check', '--remote-allow-origins=*',
             '--new-window', spec['url']]
+    if os.name != 'nt':
+        args += ['--no-sandbox', '--disable-dev-shm-usage']
     try:
         proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception as e:
@@ -880,15 +904,81 @@ def games_in_text(text):
     return out
 
 
-def _filter_up_by_guide_count(items, max_check=12, want=8, deadline_s=50):
-    """只保留真·攻略号：投稿第一页里「攻略类标题≥5 且 游戏命中≥3」，
-    或「攻略≥5 且 命中≥1 且 攻略≥12」（给标题不写全游戏名的号留口）。
-    为控时：先按投稿数/粉丝排序，只核前 max_check 个，够 want 个就停。"""
+_GUIDE_LOCK = threading.Lock()
+_GUIDE_JOBS = set()
+
+
+def _guide_check_one(u):
+    """检查一个 UP 的攻略投稿数。成功缓存 30 分钟；风控失败只短缓存，下次再试。"""
+    mid = str(u.get('mid') or '')
+    hit = cache_get(('guide', mid))
+    if isinstance(hit, dict):
+        return hit
+    n = 0
+    hitc = 0
+    games = set()
+    ok = False
+    items = []
+    try:
+        r = api_up(u.get('mid'), 1, 'pubdate', u.get('name') or '', fast=True)
+        items = r.get('items') or []
+        ok = True
+    except Exception:
+        items = []
     if not items:
-        return items
-    cands = []
+        # 空间接口被风控（412）时改走合集/系列聚合，这条路在手机网络下通常还通
+        try:
+            coll_items = up_videos_from_collections(u.get('mid'), u.get('name') or '')
+            if coll_items:
+                items = coll_items
+                ok = True
+        except Exception:
+            pass
+    for it in items:
+        if not _is_guide_title(it.get('title')):
+            continue
+        n += 1
+        g = games_in_text(it.get('title')) or games_in_text(it.get('collection'))
+        if g:
+            hitc += 1
+            games.update(g)
+    info = {'guideCount': n, 'gameHit': hitc, 'games': sorted(games),
+            'ok': ok, 'ts': time.time()}
+    cache_set(('guide', mid), info, 1800 if ok else 60)
+    return info
+
+
+def _guide_check_worker(jkey, items, max_check=12, deadline_s=30):
+    try:
+        cands = []
+        for u in items:
+            try:
+                total = int(u.get('videos') or 0)
+            except (TypeError, ValueError):
+                total = 0
+            if total < 5:
+                continue
+            cands.append((total, int(u.get('fans') or 0), u))
+        cands.sort(key=lambda x: (-x[0], -x[1]))
+        t0 = time.time()
+        for _total, _fans, u in cands[:max_check]:
+            if time.time() - t0 > deadline_s:
+                break
+            _guide_check_one(u)
+    finally:
+        with _GUIDE_LOCK:
+            _GUIDE_JOBS.discard(jkey)
+
+
+def _enrich_search_users(items, query, page, max_check=12):
+    """UP 主搜索的「攻略号」筛选：不阻塞接口。
+    命中缓存的立刻带 guideCount；未核验的交给后台线程慢慢查，
+    接口先返回 B 站原始结果，前端轮询同一接口，查完自动换成筛选后的列表。
+    被风控查不了的 UP 不会被丢掉，也不会让搜索结果变成空的。"""
     for u in items:
         u['platform'] = 'bilibili'
+    cands = []
+    for u in items:
         try:
             total = int(u.get('videos') or 0)
         except (TypeError, ValueError):
@@ -898,33 +988,47 @@ def _filter_up_by_guide_count(items, max_check=12, want=8, deadline_s=50):
             continue
         cands.append((total, int(u.get('fans') or 0), u))
     cands.sort(key=lambda x: (-x[0], -x[1]))
+    check = [u for _t, _f, u in cands[:max_check]]
+    if not check:
+        return {'items': items, 'guidePending': False, 'guideChecked': 0, 'guideTotal': 0,
+                'guideMessage': ('没有筛到攻略号，先显示全部 UP 主结果' if items else '')}
+    checked = 0
+    partial = False
+    for u in check:
+        info = cache_get(('guide', str(u.get('mid') or '')))
+        if not isinstance(info, dict):
+            continue
+        checked += 1
+        u['guideCount'] = info.get('guideCount') or 0
+        u['gameHit'] = info.get('gameHit') or 0
+        u['games'] = info.get('games') or []
+        if not info.get('ok'):
+            partial = True
+    if checked < len(check):
+        jkey = (query, page)
+        with _GUIDE_LOCK:
+            if jkey not in _GUIDE_JOBS:
+                _GUIDE_JOBS.add(jkey)
+                threading.Thread(target=_guide_check_worker, args=(jkey, items),
+                                 daemon=True).start()
+        return {'items': items, 'guidePending': True, 'guideChecked': checked,
+                'guideTotal': len(check), 'guideMessage': ''}
     out = []
-    t0 = time.time()
-    for total, _fans, u in cands[:max_check]:
-        if len(out) >= want or (time.time() - t0) > deadline_s:
-            break
-        n = 0
-        hit = 0
-        games = set()
-        try:
-            r = api_up(u.get('mid'), 1, 'pubdate', u.get('name') or '')
-            for it in (r.get('items') or []):
-                if not _is_guide_title(it.get('title')):
-                    continue
-                n += 1
-                g = games_in_text(it.get('title')) or games_in_text(it.get('collection'))
-                if g:
-                    hit += 1
-                    games.update(g)
-        except Exception:
-            n = 0
-        u['guideCount'] = n
-        u['gameHit'] = hit
-        u['games'] = sorted(games)
-        if n >= 5 and (hit >= 3 or (hit >= 1 and n >= 12)):
+    for u in check:
+        info = cache_get(('guide', str(u.get('mid') or ''))) or {}
+        n = int(u.get('guideCount') or 0)
+        hitc = int(u.get('gameHit') or 0)
+        if not info.get('ok') or (n >= 5 and (hitc >= 3 or (hitc >= 1 and n >= 12))):
             out.append(u)
     out.sort(key=lambda x: (-(x.get('guideCount') or 0), -(x.get('gameHit') or 0)))
-    return out
+    msg = ''
+    if not out:
+        msg = '没有筛到攻略号，先显示全部 UP 主结果'
+        out = check
+    if partial:
+        msg = (msg + '；' if msg else '') + '部分 UP 主投稿被 B 站风控，已保留显示'
+    return {'items': out, 'guidePending': False, 'guideChecked': checked,
+            'guideTotal': len(check), 'guideMessage': msg}
 
 
 def api_douyin_search_user(q, page=1):
@@ -991,41 +1095,66 @@ def api_search(kind, query, page, platform='bilibili'):
     if not query:
         raise BiliError('bad_request', '搜索词不能为空')
     page = max(1, int(page or 1))
-    key = ('search', kind, query, page)
-    hit = cache_get(key)
-    if hit is not None:
-        return hit
-    s = make_session()
-    data = bili_json(s, SEARCH_URL, {
-        'search_type': kind,
-        'keyword': query,
-        'page': page,
-        'page_size': 20,
-    })
-    raw = data.get('result') or []
-    if isinstance(raw, dict):
-        raw = raw.get('result') or []
-    if kind == 'bili_user':
-        items = [map_search_user(u) for u in raw if isinstance(u, dict)]
-        for it in items:
-            it['platform'] = 'bilibili'
-        items = _filter_up_by_guide_count(items)
-    else:
+    if kind != 'bili_user':
+        key = ('search', kind, query, page)
+        hit = cache_get(key)
+        if hit is not None:
+            return hit
+        s = make_session()
+        data = bili_json(s, SEARCH_URL, {
+            'search_type': kind,
+            'keyword': query,
+            'page': page,
+            'page_size': 20,
+        })
+        raw = data.get('result') or []
+        if isinstance(raw, dict):
+            raw = raw.get('result') or []
         items = [map_video_item(v) for v in raw if isinstance(v, dict) and v.get('bvid')]
         for it in items:
             it['platform'] = 'bilibili'
+        out = {
+            'type': 'video',
+            'items': items,
+            'page': page,
+            'total': data.get('numResults') or 0,
+            'totalPages': data.get('numPages') or 0,
+        }
+        cache_set(key, out, 120)
+        return out
+    # UP 主搜索：原始结果先返回；攻略号核验在后台补，不阻塞请求
+    rawkey = ('search_raw_user', query, page)
+    raw = cache_get(rawkey)
+    if raw is None:
+        s = make_session()
+        data = bili_json(s, SEARCH_URL, {
+            'search_type': kind,
+            'keyword': query,
+            'page': page,
+            'page_size': 20,
+        })
+        rl = data.get('result') or []
+        if isinstance(rl, dict):
+            rl = rl.get('result') or []
+        raw = {
+            'items': [map_search_user(u) for u in rl if isinstance(u, dict)],
+            'total': data.get('numResults') or 0,
+            'totalPages': data.get('numPages') or 0,
+        }
+        cache_set(rawkey, raw, 120)
+    items = [dict(u) for u in (raw.get('items') or [])]
     out = {
-        'type': 'user' if kind == 'bili_user' else 'video',
+        'type': 'user',
         'items': items,
         'page': page,
-        'total': data.get('numResults') or 0,
-        'totalPages': data.get('numPages') or 0,
+        'total': raw.get('total') or 0,
+        'totalPages': raw.get('totalPages') or 0,
     }
-    cache_set(key, out, 120)
+    out.update(_enrich_search_users(items, query, page))
     return out
 
 
-def fallback_search_up(uname, mid, page):
+def fallback_search_up(uname, mid, page, timeout=20):
     """When the space API is risk-controlled, search videos by UP name and filter."""
     query = (uname or '').strip()
     if not query:
@@ -1037,7 +1166,7 @@ def fallback_search_up(uname, mid, page):
         'page': page,
         'page_size': 20,
         'order': 'pubdate',
-    })
+    }, timeout=timeout)
     raw = data.get('result') or []
     if isinstance(raw, dict):
         raw = raw.get('result') or []
@@ -1212,7 +1341,7 @@ def up_videos_from_collections(mid, uname='', limit=150):
     return items[:limit]
 
 
-def api_up(mid, page, order, uname=''):
+def api_up(mid, page, order, uname='', fast=False):
     try:
         mid = int(mid)
     except (TypeError, ValueError):
@@ -1226,7 +1355,8 @@ def api_up(mid, page, order, uname=''):
     data = None
     risk_msg = None
     # 412 是间歇性的：重试 3 次（清风控缓存 + 重置节流计时），实测多数第二次就过
-    for attempt in range(3):
+    # fast=True（后台筛攻略号用）：单次尝试、短超时，不阻塞搜索
+    for attempt in range(1 if fast else 3):
         if attempt:
             _cache_drop(('up_risk', mid))
             with _space_lock:
@@ -1237,7 +1367,7 @@ def api_up(mid, page, order, uname=''):
             continue
         try:
             with _space_lock:
-                wait = 2.5 - (time.time() - _space_last[0])
+                wait = (0.6 if fast else 2.5) - (time.time() - _space_last[0])
                 if wait > 0:
                     time.sleep(wait)
                 s = make_session()
@@ -1257,7 +1387,7 @@ def api_up(mid, page, order, uname=''):
                     }, headers={
                         'Referer': 'https://space.bilibili.com/%d/video' % mid,
                         'Origin': 'https://www.bilibili.com',
-                    }, signed=True)
+                    }, signed=True, timeout=(8 if fast else 20))
                 finally:
                     _space_last[0] = time.time()
             risk_msg = None
@@ -1286,7 +1416,7 @@ def api_up(mid, page, order, uname=''):
         cache_set(key, out, 300)
         return out
     # 重试仍失败 → 先走合集/系列（不易风控），再走站内搜索匹配
-    if page == 1:
+    if page == 1 and not fast:
         try:
             coll_items = up_videos_from_collections(mid, uname)
         except BiliError:
@@ -1306,7 +1436,7 @@ def api_up(mid, page, order, uname=''):
             return out
     if uname:
         try:
-            items, num_pages = fallback_search_up(uname, mid, page)
+            items, num_pages = fallback_search_up(uname, mid, page, timeout=(8 if fast else 20))
         except BiliError:
             items, num_pages = [], 0
         if items:
@@ -2261,6 +2391,8 @@ def _dy_browser_open(headless=True, profile=None, url='about:blank'):
     args = [edge, '--remote-debugging-port=%d' % port, '--user-data-dir=' + prof,
             '--no-first-run', '--no-default-browser-check', '--remote-allow-origins=*',
             '--disable-blink-features=AutomationControlled', '--window-size=1280,900']
+    if os.name != 'nt':
+        args += ['--no-sandbox', '--disable-dev-shm-usage']
     if headless:
         args.append('--headless=new')
     args.append(url)
@@ -2375,7 +2507,10 @@ def api_douyin_search_browser(q, page=1):
         if items:
             return {'items': items, 'cursor': j.get('cursor') or 0,
                     'has_more': bool(j.get('has_more')), 'via': 'browser'}
-    raise BiliError('dy_verify', '抖音搜索仍被验证码拦住，请先点菜单里的「抖音验证」过一次验证')
+    hint = '请先点菜单里的「抖音验证」过一次验证'
+    if os.name != 'nt' and not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+        hint = '手机上请在 config.ini 的 [douyin] cookie 填登录后的 Cookie'
+    raise BiliError('dy_verify', '抖音搜索仍被验证码拦住；' + hint)
 
 
 def api_douyin_verify_start(body):
